@@ -6,7 +6,7 @@
 //! surface.
 
 use crate::error::RenderError;
-use crate::film::Film;
+use crate::film::RgbFilm;
 use crate::gpu::GpuContext;
 use crate::integrator::PathIntegrator;
 use crate::scene::Scene;
@@ -44,9 +44,9 @@ impl Renderer {
         })
     }
 
-    pub fn render(&self, scene: &Scene, settings: RenderSettings) -> Result<Film, RenderError> {
+    pub fn render(&self, scene: &Scene, settings: RenderSettings) -> Result<RgbFilm, RenderError> {
         let _integrator = PathIntegrator::new(&self.gpu, scene);
         // Wavefront kernel dispatch loop lands here as chapters are implemented.
-        Ok(Film::new(settings.width, settings.height))
+        Ok(RgbFilm::new(settings.width, settings.height))
     }
 }

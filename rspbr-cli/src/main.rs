@@ -1,5 +1,5 @@
 use clap::Parser;
-use rspbr_core::{RenderSettings, Renderer, Scene};
+use rspbr_core::{Film, RenderSettings, Renderer, Scene};
 
 /// rspbr: GPU wavefront path tracer CLI.
 #[derive(Parser)]
@@ -37,7 +37,7 @@ fn main() -> anyhow::Result<()> {
     let film = renderer.render(&scene, settings)?;
 
     let buffer: Vec<u8> = film
-        .pixels()
+        .get_image()
         .iter()
         .map(|&c| (c.clamp(0.0, 1.0) * 255.0) as u8)
         .collect();

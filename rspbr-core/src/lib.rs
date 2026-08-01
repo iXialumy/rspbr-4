@@ -23,6 +23,6 @@ pub mod integrator; // Ch 12 / Ch 15: wavefront path integrator orchestration
 pub mod render; // top-level embeddable Renderer API
 
 pub use error::RenderError;
-pub use film::Film;
+pub use film::{Film, RgbFilm};
 pub use render::{RenderSettings, Renderer};
 pub use scene::Scene;

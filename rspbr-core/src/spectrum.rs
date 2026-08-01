@@ -11,6 +11,7 @@ pub struct SampledSpectrum(pub Vec4);
 
 impl SampledSpectrum {
     pub const BLACK: Self = Self(Vec4::ZERO);
+    pub const ONE: Self = Self(Vec4::ONE);
 
     pub fn is_black(&self) -> bool {
         self.0 == Vec4::ZERO
