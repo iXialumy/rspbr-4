@@ -11,7 +11,16 @@ bytemuck.workspace = true
 glam.workspace = true
 pollster.workspace = true
 thiserror.workspace = true
+rand_pcg = "0.10.2"
+rand = "0.10.2"
 
 [lib]
 name = "rspbr_core"
 path = "src/lib.rs"
+
+[dev-dependencies]
+cli-table = "0.5.0"
+
+[[example]]
+name = "monte_carlo"
+path = "scratches/monte_carlo.rs"
