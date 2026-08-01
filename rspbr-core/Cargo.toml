@@ -1,0 +1,17 @@
+[package]
+name = "rspbr-core"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "GPU wavefront path tracer core library (pbrt-v4-inspired), embeddable host API"
+
+[dependencies]
+wgpu.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+pollster.workspace = true
+thiserror.workspace = true
+
+[lib]
+name = "rspbr_core"
+path = "src/lib.rs"

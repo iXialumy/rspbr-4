@@ -1,0 +1,30 @@
+//! Scene assembly: host-side representation that gets flattened into GPU buffers.
+//!
+//! This is the primary embedding surface — a host application (CLI scene-file
+//! loader, Blender plugin exporter, etc.) builds a `Scene` via this API without
+//! knowing anything about wgpu or WGSL.
+
+use crate::camera::PerspectiveCamera;
+use crate::shapes::TriangleMesh;
+
+#[derive(Default)]
+pub struct Scene {
+    pub camera: Option<PerspectiveCamera>,
+    pub meshes: Vec<TriangleMesh>,
+}
+
+impl Scene {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_camera(&mut self, camera: PerspectiveCamera) -> &mut Self {
+        self.camera = Some(camera);
+        self
+    }
+
+    pub fn add_mesh(&mut self, mesh: TriangleMesh) -> &mut Self {
+        self.meshes.push(mesh);
+        self
+    }
+}

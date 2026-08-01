@@ -1,0 +1,17 @@
+[package]
+name = "rspbr-cli"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "CLI frontend for rspbr-core"
+
+[dependencies]
+rspbr-core = { path = "../rspbr-core" }
+pollster.workspace = true
+image.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+
+[[bin]]
+name = "rspbr"
+path = "src/main.rs"
