@@ -17,3 +17,21 @@ impl SampledSpectrum {
         self.0 == Vec4::ZERO
     }
 }
+
+/// §4.5 — Representing Spectral Distributions: a hero-wavelength sample set.
+///
+/// pbrt's `SampledWavelengths` holds `NSpectrumSamples` (= 4, matching
+/// `SampledSpectrum`) wavelength values plus their sampling PDFs, and tracks whether
+/// the "secondary" wavelengths (indices 1..3) have been collapsed onto the hero
+/// wavelength (index 0) — needed by camera models that simulate chromatic dispersion,
+/// which is why `Camera::generate_ray` takes `&mut SampledWavelengths` (see §5.1).
+///
+/// v0 stub: only the data shape exists so trait signatures that need a
+/// `SampledWavelengths` can be faithful to the book now, without a spectral
+/// wavelength-sampling implementation yet. `sample_uniform`/`sample_visible`, `pdf`,
+/// and `terminate_secondary`/`secondary_terminated` land when §4.5 itself is
+/// implemented — not part of this step.
+pub struct SampledWavelengths {
+    pub lambda: [f32; 4],
+    pub pdf: [f32; 4],
+}

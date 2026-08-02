@@ -13,8 +13,9 @@
 //! (motion blur). Add those to `CameraSample` and `Camera::generate_ray` later
 //! without changing the trait's shape.
 
-use crate::geometry::Ray;
-use crate::spectrum::SampledSpectrum;
+use crate::film::Film;
+use crate::geometry::{Bounds2, Ray, Transform, Vector3};
+use crate::spectrum::{SampledSpectrum, SampledWavelengths};
 use glam::Vec2;
 
 /// A sample position in continuous film/raster space — e.g. (12.5, 340.2) for pixel
@@ -40,6 +41,21 @@ pub struct CameraRay {
     pub weight: SampledSpectrum,
 }
 
+pub struct CameraTransform {
+    // pub render_from_camera: AnimatedTransform, // For later when we have motion blur.
+    pub render_from_camera: Transform,
+    pub world_from_render: Transform,
+}
+
+impl CameraTransform {
+    fn new(render_from_camera: Transform) -> Self {
+        Self {
+            render_from_camera,
+            world_from_render: Transform::IDENTITY,
+        }
+    }
+}
+
 /// pbrt §5.1 — Camera Interface.
 ///
 /// The one thing every camera implementation must do: turn a film-space sample into
@@ -49,25 +65,86 @@ pub struct CameraRay {
 /// aperture). v0's `PerspectiveCamera` always succeeds with weight 1.0, but the
 /// interface keeps `Option`/`weight` so a later camera model doesn't force a
 /// signature change here.
+///
+/// `lambda: &mut SampledWavelengths` mirrors pbrt's `GenerateRay(CameraSample,
+/// SampledWavelengths &lambda)` — it's mutable because some camera models (chromatic
+/// dispersion in a lens system) can call `lambda.terminate_secondary()`. v0's
+/// `PerspectiveCamera` never touches it, but the parameter stays so this signature
+/// doesn't need to change once a camera model that does exists.
 pub trait Camera {
-    fn generate_ray(&self, sample: CameraSample) -> Option<CameraRay>;
+    fn generate_ray(
+        &self,
+        sample: CameraSample,
+        lambda: &mut SampledWavelengths,
+    ) -> Option<CameraRay>;
+    fn get_film(&self) -> &dyn Film;
+    fn get_transform(&self) -> &CameraTransform;
 }
 
 /// pbrt §5.2 — Perspective Camera.
-///
-/// TODO(you): what fields does this need to go from a film-space sample to a
-/// world-space ray? You'll want something that captures the camera-to-world
-/// transform (§5.2.1) and enough about the field of view / image resolution to
-/// build the raster-to-camera mapping (§5.2.2, look at how `screenWindow` and the
-/// perspective transform combine). `Transform` from `crate::geometry` is your
-/// building block — don't reimplement matrix math.
 pub struct PerspectiveCamera {
-    // TODO(you)
+    film: Box<dyn Film>,
+    transform: CameraTransform,
+    screen_from_camera: Transform,
+    raster_from_screen: Transform,
+    screen_from_raster: Transform,
+    camera_from_raster: Transform,
+}
+
+impl PerspectiveCamera {
+    pub fn new(
+        world_from_camera: Transform,
+        film: Box<dyn Film>,
+        fov: f32,
+        screen_window: Bounds2,
+    ) -> Self {
+        let ndc_from_screen = Transform::scale(Vector3::new(
+            1.0 / (screen_window.max.x - screen_window.min.x),
+            1.0 / (screen_window.max.y - screen_window.min.y),
+            1.0,
+        )) * Transform::translate(Vector3::new(
+            -screen_window.min.x,
+            -screen_window.max.y,
+            0.0,
+        ));
+
+        let raster_from_ndc = Transform::scale(Vector3::new(
+            film.full_resolution().x as f32,
+            -(film.full_resolution().y as f32),
+            1.0,
+        ));
+
+        let raster_from_screen = raster_from_ndc * ndc_from_screen;
+        let screen_from_raster = raster_from_screen.inverse();
+        let screen_from_camera = Transform::perspective(fov, 1e-2, 1000.0);
+        let camera_from_raster = screen_from_camera.inverse() * screen_from_raster;
+
+        Self {
+            film,
+            transform: CameraTransform::new(world_from_camera),
+            screen_from_camera,
+            raster_from_screen,
+            screen_from_raster,
+            camera_from_raster,
+        }
+    }
 }
 
 impl Camera for PerspectiveCamera {
-    fn generate_ray(&self, sample: CameraSample) -> Option<CameraRay> {
+    fn generate_ray(
+        &self,
+        sample: CameraSample,
+        _lambda: &mut SampledWavelengths,
+    ) -> Option<CameraRay> {
         let _ = sample;
         todo!("§5.2.2 — map sample.p_film through raster -> camera -> world space")
+    }
+
+    fn get_film(&self) -> &dyn Film {
+        self.film.as_ref()
+    }
+
+    fn get_transform(&self) -> &CameraTransform {
+        &self.transform
     }
 }
