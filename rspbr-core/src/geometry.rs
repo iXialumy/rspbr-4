@@ -5,7 +5,7 @@
 //! do the same host-side and build on `glam` rather than reimplementing a generic
 //! vector type.
 
-pub use glam::{Mat4, Vec2, Vec3, Vec3A};
+pub use glam::{Mat4, Vec2, Vec3, Vec3A, Vec4};
 
 /// A position. Distinct from [`Vector3`] so the type system catches the
 /// mistake of e.g. transforming a point with `Transform::apply_vector` (which
@@ -59,7 +59,13 @@ impl std::ops::Sub for Point3 {
 pub struct Ray {
     pub origin: Point3,
     pub direction: Vector3,
-    pub t_max: f32,
+    // pub t_max: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounds2 {
+    pub min: Vec2,
+    pub max: Vec2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -107,4 +113,130 @@ impl Transform {
         m: Mat4::IDENTITY,
         m_inv: Mat4::IDENTITY,
     };
+
+    pub fn translate(delta: Vector3) -> Self {
+        Self::new(Mat4::from_translation(delta.0))
+    }
+
+    pub fn scale(s: Vector3) -> Self {
+        Self::new(Mat4::from_scale(s.0))
+    }
+
+    /// pbrt's `Perspective(fov, n, f)`: projects camera space onto the screen
+    /// plane, mapping z=n to 0 and z=f to 1 (before the perspective divide baked
+    /// into `apply_point`'s use of `Mat4::transform_point3`), and scaling x/y by
+    /// the field of view. `fov` is in degrees.
+    pub fn perspective(fov: f32, n: f32, f: f32) -> Self {
+        let persp = Mat4::from_cols(
+            Vec4::new(1.0, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, 1.0, 0.0, 0.0),
+            Vec4::new(0.0, 0.0, f / (f - n), 1.0),
+            Vec4::new(0.0, 0.0, -f * n / (f - n), 0.0),
+        );
+
+        let inv_tan_ang = 1.0 / (fov.to_radians() / 2.0).tan();
+        Self::scale(Vector3::new(inv_tan_ang, inv_tan_ang, 1.0)) * Self::new(persp)
+    }
+
+    /// Points translate; use this for positions.
+    pub fn apply_point(&self, p: Point3) -> Point3 {
+        Point3(self.m.transform_point3(p.0))
+    }
+
+    /// Vectors don't translate; use this for directions.
+    pub fn apply_vector(&self, v: Vector3) -> Vector3 {
+        Vector3(self.m.transform_vector3(v.0))
+    }
+
+    pub fn inverse(&self) -> Self {
+        Self::new(self.m_inv)
+    }
+
+    /// pbrt's `CameraTransform::RenderFromCamera(Ray)` overload: transform
+    /// `origin` as a point and `direction` as a vector — the two halves of a
+    /// ray don't transform the same way.
+    pub fn apply_ray(&self, ray: Ray) -> Ray {
+        Ray {
+            origin: self.apply_point(ray.origin),
+            direction: self.apply_vector(ray.direction),
+            ..ray
+        }
+    }
+}
+
+/// Composing two transforms multiplies `m` in the same order, but `m_inv` in
+/// *reverse* order: `(a ∘ b)⁻¹ = b⁻¹ ∘ a⁻¹`.
+impl std::ops::Mul for Transform {
+    type Output = Transform;
+
+    fn mul(self, rhs: Transform) -> Transform {
+        Transform {
+            m: self.m * rhs.m,
+            m_inv: rhs.m_inv * self.m_inv,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_point_approx_eq(a: Point3, b: Point3) {
+        assert!((a.0 - b.0).length() < 1e-5, "{a:?} != {b:?}");
+    }
+
+    fn assert_vector_approx_eq(a: Vector3, b: Vector3) {
+        assert!((a.0 - b.0).length() < 1e-5, "{a:?} != {b:?}");
+    }
+
+    #[test]
+    fn identity_is_noop() {
+        let p = Point3::new(1.0, 2.0, 3.0);
+        let v = Vector3::new(1.0, 2.0, 3.0);
+        assert_point_approx_eq(Transform::IDENTITY.apply_point(p), p);
+        assert_vector_approx_eq(Transform::IDENTITY.apply_vector(v), v);
+    }
+
+    #[test]
+    fn translate_moves_points_not_vectors() {
+        let t = Transform::translate(Vector3::new(1.0, 2.0, 3.0));
+        let p = Point3::new(1.0, 1.0, 1.0);
+        let v = Vector3::new(1.0, 1.0, 1.0);
+        assert_point_approx_eq(t.apply_point(p), Point3::new(2.0, 3.0, 4.0));
+        assert_vector_approx_eq(t.apply_vector(v), v);
+    }
+
+    #[test]
+    fn scale_scales_points_and_vectors() {
+        let s = Transform::scale(Vector3::new(2.0, -1.0, 0.5));
+        let p = Point3::new(3.0, 4.0, 6.0);
+        let v = Vector3::new(3.0, 4.0, 6.0);
+        let expected_p = Point3::new(6.0, -4.0, 3.0);
+        let expected_v = Vector3::new(6.0, -4.0, 3.0);
+        assert_point_approx_eq(s.apply_point(p), expected_p);
+        assert_vector_approx_eq(s.apply_vector(v), expected_v);
+    }
+
+    #[test]
+    fn compose_applies_rhs_first() {
+        let translate = Transform::translate(Vector3::new(1.0, 0.0, 0.0));
+        let scale = Transform::scale(Vector3::new(2.0, 2.0, 2.0));
+        let p = Point3::new(1.0, 1.0, 1.0);
+
+        // (translate * scale) applies scale first, then translate.
+        let composed = translate * scale;
+        assert_point_approx_eq(composed.apply_point(p), Point3::new(3.0, 2.0, 2.0));
+    }
+
+    #[test]
+    fn compose_inverse_matches_reversed_inverses() {
+        let translate = Transform::translate(Vector3::new(1.0, 2.0, 3.0));
+        let scale = Transform::scale(Vector3::new(2.0, 3.0, 4.0));
+        let composed = translate * scale;
+
+        let p = Point3::new(5.0, 6.0, 7.0);
+        let forward = composed.apply_point(p);
+        let back = Point3(composed.m_inv.transform_point3(forward.0));
+        assert_point_approx_eq(back, p);
+    }
 }
