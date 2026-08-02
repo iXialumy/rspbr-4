@@ -30,7 +30,7 @@ later as new `impl`s slotted behind the same interface — not as a rework.
 ### v0 milestones
 
 - [x] **Step 0 — Ch 2 + Appendix A: `Rng`** — PCG32 wrapper, sanity-checked. Done.
-- [ ] **Step 1 — Ch 5 §5.1/§5.4: `Camera` + `Film`** — Camera interface, Perspective
+- [x] **Step 1 — Ch 5 §5.1/§5.4: `Camera` + `Film`** — Camera interface, Perspective
       only (no lens, no ray differentials, no time sampling). Film interface, box
       filter only (no §5.4.3 reconstruction-filter importance sampling yet).
 - [ ] **Step 2 — Ch 6 §6.1/§6.2: `Shape`** — Shape interface, Sphere only.
@@ -63,7 +63,7 @@ Russian roulette, multi-bounce paths, etc.
 
 ## Part II — Scene Representation
 
-- [ ] Ch 5 — Cameras and Film — ⚠️ Adapt **(v0 Step 1)**
+- [x] Ch 5 — Cameras and Film — ⚠️ Adapt **(v0 Step 1)**
   - Note: Film's filtered pixel reconstruction (§5.4.3) assumes sequential
     single-threaded splatting. On GPU, concurrent threads can hit overlapping
     pixels — needs atomic accumulation (atomic storage buffers) or a separate

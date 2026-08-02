@@ -15,12 +15,39 @@
 //! pass). v0 sidesteps this: one thread per pixel, one sample per pixel, so there's
 //! no cross-thread contention to handle yet.
 
-use crate::spectrum::SampledSpectrum;
+use crate::spectrum::{SampledSpectrum, SampledWavelengths, RGB};
 use glam::IVec2;
 
 pub struct Resolution {
     pub x: u32,
     pub y: u32,
+}
+
+/// pbrt §5.4.2 — The PixelSensor Class: converts a spectral radiance sample to
+/// RGB, modeling a real sensor's spectral response curves.
+///
+/// pbrt's real `PixelSensor` stores `r_bar`/`g_bar`/`b_bar` (continuous spectral
+/// response functions) and an `XYZFromSensorRGB` color-space matrix — both need a
+/// continuous `Spectrum` representation (§4) this crate doesn't have yet, so
+/// they're cut as a whole missing subsystem, not a narrowing. `imaging_ratio`
+/// (combines shutter time and ISO) is real pbrt data and kept.
+///
+/// v0 pass-through: `to_sensor_rgb` skips the Monte Carlo sensor-response
+/// integral entirely and treats the sampled spectrum's components as already
+/// being RGB, scaled by `imaging_ratio`. This keeps `Film`/`add_sample`'s shape
+/// correct now so plugging in a real sensor later doesn't touch call sites.
+pub struct PixelSensor {
+    pub imaging_ratio: f32,
+}
+
+impl PixelSensor {
+    pub fn new(imaging_ratio: f32) -> Self {
+        Self { imaging_ratio }
+    }
+
+    pub fn to_sensor_rgb(&self, l: SampledSpectrum, _lambda: &SampledWavelengths) -> RGB {
+        RGB(l.0.truncate() * self.imaging_ratio)
+    }
 }
 
 /// pbrt §5.4.1 — Film Interface, narrowed to box-filter behavior for v0.
@@ -32,16 +59,38 @@ pub trait Film {
     /// position — by the time this is called, filter importance sampling
     /// (§5.4.3) has already turned a continuous film-space sample into a
     /// chosen pixel and a `weight`. That mapping happens upstream of `Film`,
-    /// not inside it. `lambda`/`visibleSurface` (spectral wavelengths, AOV
-    /// surface data) are cut for v0 — those are whole subsystems this crate
-    /// doesn't have yet, not a narrowing of what this method itself does.
-    fn add_sample(&mut self, p_film: IVec2, l: SampledSpectrum, weight: f32);
+    /// not inside it. `visibleSurface` (AOV surface data) is cut for v0 — a
+    /// whole subsystem this crate doesn't have yet. `lambda` stays: it's the
+    /// mechanism `PixelSensor::to_sensor_rgb` needs to turn `l` into RGB.
+    fn add_sample(
+        &mut self,
+        p_film: IVec2,
+        l: SampledSpectrum,
+        lambda: &SampledWavelengths,
+        weight: f32,
+    );
 
     /// Resolve accumulated samples into a displayable image. §5.4.5.
     /// Returns linear RGBA32F pixels, row-major.
-    fn get_image(&self) -> &[f32];
+    fn get_image(&self) -> Vec<f32>;
 
     fn full_resolution(&self) -> Resolution;
+}
+
+#[derive(Clone)]
+struct Pixel {
+    rgb: [f64; 3],
+    weight: f64,
+    // rgbSplat: AtomicF64
+}
+
+impl Default for Pixel {
+    fn default() -> Self {
+        Self {
+            rgb: [0.0; 3],
+            weight: 0.0,
+        }
+    }
 }
 
 /// TODO(you): a box-filtered RGB film. What do you need to store per pixel to turn
@@ -53,6 +102,8 @@ pub trait Film {
 pub struct RgbFilm {
     pub width: u32,
     pub height: u32,
+    sensor: PixelSensor,
+    pixels: Vec<Pixel>,
 }
 
 impl RgbFilm {
@@ -60,18 +111,54 @@ impl RgbFilm {
         Self {
             width,
             height,
+            sensor: PixelSensor::new(1.0),
+            pixels: vec![Pixel::default(); (width * height) as usize],
         }
     }
 }
 
 impl Film for RgbFilm {
-    fn add_sample(&mut self, p_film: IVec2, l: SampledSpectrum, weight: f32) {
-        let _ = (p_film, l, weight);
-        todo!("§5.4.1 — accumulate into the pixel at p_film")
+    fn add_sample(
+        &mut self,
+        p_film: IVec2,
+        l: SampledSpectrum,
+        lambda: &SampledWavelengths,
+        weight: f32,
+    ) {
+        // Convert sample radiance to Pixel Sensor RGB
+        let rgb = self.sensor.to_sensor_rgb(l, lambda);
+
+        // Clamp values optionally (skip for now)
+
+        // Update pixel values with filtered sample contribution
+        assert!(p_film.x >= 0);
+        assert!(p_film.x < self.width as i32);
+        assert!(p_film.y >= 0);
+        assert!(p_film.y < self.height as i32);
+        let pixel = &mut self.pixels[p_film.y as usize * self.width as usize + p_film.x as usize];
+        pixel.rgb[0] += (rgb[0] * weight) as f64;
+        pixel.rgb[1] += (rgb[1] * weight) as f64;
+        pixel.rgb[2] += (rgb[2] * weight) as f64;
+        pixel.weight += weight as f64;
     }
 
-    fn get_image(&self) -> &[f32] {
-        todo!("§5.4.5 — finalize weighted sums into displayable pixel values")
+    fn get_image(&self) -> Vec<f32> {
+        self.pixels
+            .iter()
+            .flat_map(|pixel| {
+                if pixel.weight > 0.0 {
+                    let inv_weight = 1.0 / pixel.weight;
+                    [
+                        (pixel.rgb[0] * inv_weight) as f32,
+                        (pixel.rgb[1] * inv_weight) as f32,
+                        (pixel.rgb[2] * inv_weight) as f32,
+                        1.0,
+                    ]
+                } else {
+                    [0.0; 4]
+                }
+            })
+            .collect()
     }
 
     fn full_resolution(&self) -> Resolution {

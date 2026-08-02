@@ -4,7 +4,21 @@
 //! on the GPU side; we mirror that host-side rather than introducing a generic
 //! N-sample type.
 
-use glam::Vec4;
+use std::ops::Index;
+use glam::{Vec3, Vec4};
+
+/// A tristimulus color, in some RGB working space. See `PixelSensor::to_sensor_rgb`
+/// (§5.4.2) for how a spectral sample becomes one of these.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RGB(pub Vec3);
+
+impl Index<usize> for RGB {
+    type Output = f32;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.0[index]
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SampledSpectrum(pub Vec4);
