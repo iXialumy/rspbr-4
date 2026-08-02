@@ -44,8 +44,8 @@ fn main() -> anyhow::Result<()> {
     image::save_buffer(
         &args.output,
         &buffer,
-        film.width(),
-        film.height(),
+        film.width,
+        film.height,
         image::ColorType::Rgba8,
     )?;
 

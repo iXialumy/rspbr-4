@@ -18,6 +18,11 @@
 use crate::spectrum::SampledSpectrum;
 use glam::IVec2;
 
+pub struct Resolution {
+    pub x: u32,
+    pub y: u32,
+}
+
 /// pbrt §5.4.1 — Film Interface, narrowed to box-filter behavior for v0.
 pub trait Film {
     /// Accumulate a radiance sample at the given *discrete* pixel. §5.4.1
@@ -35,6 +40,8 @@ pub trait Film {
     /// Resolve accumulated samples into a displayable image. §5.4.5.
     /// Returns linear RGBA32F pixels, row-major.
     fn get_image(&self) -> &[f32];
+
+    fn full_resolution(&self) -> Resolution;
 }
 
 /// TODO(you): a box-filtered RGB film. What do you need to store per pixel to turn
@@ -44,21 +51,16 @@ pub trait Film {
 /// `Pixel` struct) even though v0's weights are always 1, so extending to real
 /// filters later doesn't change this struct's shape.
 pub struct RgbFilm {
-    // TODO(you)
+    pub width: u32,
+    pub height: u32,
 }
 
 impl RgbFilm {
     pub fn new(width: u32, height: u32) -> Self {
-        let _ = (width, height);
-        todo!("allocate per-pixel accumulation state")
-    }
-
-    pub fn width(&self) -> u32 {
-        todo!()
-    }
-
-    pub fn height(&self) -> u32 {
-        todo!()
+        Self {
+            width,
+            height,
+        }
     }
 }
 
@@ -70,5 +72,12 @@ impl Film for RgbFilm {
 
     fn get_image(&self) -> &[f32] {
         todo!("§5.4.5 — finalize weighted sums into displayable pixel values")
+    }
+
+    fn full_resolution(&self) -> Resolution {
+        Resolution {
+            x: self.width,
+            y: self.height,
+        }
     }
 }
