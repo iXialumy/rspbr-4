@@ -14,7 +14,7 @@
 //! without changing the trait's shape.
 
 use crate::film::Film;
-use crate::geometry::{Bounds2, Ray, Transform, Vector3};
+use crate::geometry::{Bounds2, Point3, Ray, Transform, Vector3};
 use crate::spectrum::{SampledSpectrum, SampledWavelengths};
 use glam::Vec2;
 
@@ -136,8 +136,19 @@ impl Camera for PerspectiveCamera {
         sample: CameraSample,
         _lambda: &mut SampledWavelengths,
     ) -> Option<CameraRay> {
-        let _ = sample;
-        todo!("§5.2.2 — map sample.p_film through raster -> camera -> world space")
+        let p_film = Point3::new(sample.p_film.x, sample.p_film.y, 0.0);
+        let p_camera = self.camera_from_raster.apply_point(p_film);
+
+        let ray = self.transform.render_from_camera.apply_ray(Ray {
+            origin: Point3::ZERO,
+            direction: (p_camera - Point3::ZERO).normalize(),
+            // t_max: sample.time,
+        });
+
+        Some(CameraRay {
+            ray,
+            weight: SampledSpectrum::ONE,
+        })
     }
 
     fn get_film(&self) -> &dyn Film {
