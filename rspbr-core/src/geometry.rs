@@ -148,6 +148,16 @@ impl Transform {
         Vector3(self.m.transform_vector3(v.0))
     }
 
+    /// Normals transform by the inverse-transpose of the matrix that transforms
+    /// points, *not* the same matrix as `apply_vector` — otherwise a normal stops
+    /// being perpendicular to its surface under non-uniform scale. `self.m_inv` is
+    /// already stored, so this is `(m_inv)^T` applied as a direction (no
+    /// translation). Caller normalizes afterward if needed — this can change
+    /// length under scale.
+    pub fn apply_normal(&self, n: Vector3) -> Vector3 {
+        Vector3(self.m_inv.transpose().transform_vector3(n.0))
+    }
+
     pub fn inverse(&self) -> Self {
         Self::new(self.m_inv)
     }
@@ -161,6 +171,32 @@ impl Transform {
             direction: self.apply_vector(ray.direction),
             ..ray
         }
+    }
+
+    /// Transforms a bounding box by transforming all 8 corners and taking their
+    /// union — pbrt's `Transform::operator()(const Bounds3f&)`. A rotation turns
+    /// an axis-aligned box into a non-axis-aligned one, so the result is the
+    /// tightest axis-aligned box *containing* the rotated box, not necessarily
+    /// the tightest possible bound of whatever geometry the box originally
+    /// enclosed (see `Sphere::Bounds` in the book: it doesn't special-case this
+    /// looseness even though a sphere's true bound doesn't grow under rotation).
+    pub fn apply_bounds(&self, b: Bounds3) -> Bounds3 {
+        let corners = [
+            Point3::new(b.min.0.x, b.min.0.y, b.min.0.z),
+            Point3::new(b.max.0.x, b.min.0.y, b.min.0.z),
+            Point3::new(b.min.0.x, b.max.0.y, b.min.0.z),
+            Point3::new(b.min.0.x, b.min.0.y, b.max.0.z),
+            Point3::new(b.min.0.x, b.max.0.y, b.max.0.z),
+            Point3::new(b.max.0.x, b.min.0.y, b.max.0.z),
+            Point3::new(b.max.0.x, b.max.0.y, b.min.0.z),
+            Point3::new(b.max.0.x, b.max.0.y, b.max.0.z),
+        ];
+
+        let mut result = Bounds3::EMPTY;
+        for corner in corners {
+            result = result.union_point(self.apply_point(corner));
+        }
+        result
     }
 }
 
@@ -226,6 +262,33 @@ mod tests {
         // (translate * scale) applies scale first, then translate.
         let composed = translate * scale;
         assert_point_approx_eq(composed.apply_point(p), Point3::new(3.0, 2.0, 2.0));
+    }
+
+    #[test]
+    fn apply_bounds_translates() {
+        let t = Transform::translate(Vector3::new(1.0, 2.0, 3.0));
+        let b = Bounds3 {
+            min: Point3::new(-1.0, -1.0, -1.0),
+            max: Point3::new(1.0, 1.0, 1.0),
+        };
+        let transformed = t.apply_bounds(b);
+        assert_point_approx_eq(transformed.min, Point3::new(0.0, 1.0, 2.0));
+        assert_point_approx_eq(transformed.max, Point3::new(2.0, 3.0, 4.0));
+    }
+
+    #[test]
+    fn apply_bounds_loosens_under_rotation() {
+        // A 45-degree rotation about Z turns the axis-aligned box into a
+        // diamond; its axis-aligned bounding box is strictly larger than the
+        // original, even though the box's "true" extent didn't grow.
+        let t = Transform::new(Mat4::from_rotation_z(45.0_f32.to_radians()));
+        let b = Bounds3 {
+            min: Point3::new(-1.0, -1.0, -1.0),
+            max: Point3::new(1.0, 1.0, 1.0),
+        };
+        let transformed = t.apply_bounds(b);
+        assert!(transformed.max.0.x > b.max.0.x + 1e-3);
+        assert!(transformed.max.0.y > b.max.0.y + 1e-3);
     }
 
     #[test]

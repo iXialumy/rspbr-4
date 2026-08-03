@@ -33,7 +33,7 @@ later as new `impl`s slotted behind the same interface — not as a rework.
 - [x] **Step 1 — Ch 5 §5.1/§5.4: `Camera` + `Film`** — Camera interface, Perspective
       only (no lens, no ray differentials, no time sampling). Film interface, box
       filter only (no §5.4.3 reconstruction-filter importance sampling yet).
-- [ ] **Step 2 — Ch 6 §6.1/§6.2: `Shape`** — Shape interface, Sphere only.
+- [x] **Step 2 — Ch 6 §6.1/§6.2: `Shape`** — Shape interface, Sphere only.
 - [ ] **Step 3 — Ch 7 §7.1/§7.2: `Primitive`** — Primitive interface (Shape + Material
       binding). "Aggregate" = flat linear scan for now — same interface a real BVH
       fills in later, so swapping it in later doesn't touch anything above it.
@@ -71,7 +71,7 @@ Russian roulette, multi-bounce paths, etc.
     per `generate_ray` call, no cross-thread contention yet. Revisit before adding
     multi-sample-per-pixel-per-thread or filter-based reconstruction.
   - Note: restrict to one camera model (perspective, §5.2.2) for v1.
-- [ ] Ch 6 — Shapes — 🔻 Narrow **(v0 Step 2)**
+- [x] Ch 6 — Shapes — 🔻 Narrow **(v0 Step 2)**
   - Note: sphere only for v0 (§6.2); triangle meshes (§6.5) come back once the
     pipeline works end to end. Skip the rest of the shape zoo (cylinders, disks,
     bilinear patches, curves) unless there's a specific need.
