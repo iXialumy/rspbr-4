@@ -1,10 +1,193 @@
-//! Ch 7 — Primitives and Intersection Acceleration.
+//! Ch. 7 — Primitives and Intersection Acceleration.
 //!
-//! pbrt's BVH traversal is recursive-pointer based; WGSL has no recursion, so
+//! pbrt's BVH traversal is recursive pointer-based; WGSL has no recursion, so
 //! traversal must be a stackless or fixed-stack loop over a flat node buffer.
 //!
 //! Open decision (see docs/pbrt-chapter-map.md): hand-roll traversal over a flat
 //! buffer (closer to the book, portable to WebGPU) vs. delegate to wgpu's
 //! experimental `RAY_QUERY` / acceleration-structure feature (less code,
-//! native-only, unstable API). Not yet decided — this module is a placeholder
-//! until that's picked.
+//! native-only, unstable API). Not yet decided.
+//!
+//! v0 narrowing (Step 3): `Aggregate` is a flat linear scan over all primitives,
+//! not a BVH — same `Primitive` interface a real BVH fills in later (it's itself
+//! a `Primitive`, exactly like pbrt's `Aggregate`/`BVHAggregate`), so swapping the
+//! scan for a tree later doesn't touch anything above this module.
+
+use crate::geometry::{Bounds3, Ray};
+use crate::shapes::{Shape, ShapeIntersection};
+
+/// pbrt §7.1 — Primitive Interface. Deliberately shaped like `Shape` (pbrt: "the
+/// Primitive interface is composed of only three methods, each of which
+/// corresponds to a Shape method") — every method here just adds
+/// scene-assembly bookkeeping (material/light/medium binding, aggregation) on
+/// top of the equivalent `Shape` call.
+pub trait Primitive {
+    /// Bounding box in rendering space. §7.1 `Bounds`.
+    fn bounds(&self) -> Bounds3;
+
+    /// Closest intersection along `ray` before `t_max`, if any. §7.1 `Intersect`.
+    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<ShapeIntersection>;
+
+    /// Existence-only intersection test (shadow rays). §7.1 `IntersectP`.
+    fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool;
+}
+
+/// pbrt §7.1.1 — `GeometricPrimitive`: binds a `Shape` to the rest of what a
+/// scene needs to know about it.
+///
+/// pbrt's real `GeometricPrimitive` also carries `material`, `areaLight`,
+/// `mediumInterface`, and an optional alpha texture. All four are cut here as
+/// whole missing subsystems, not narrowed: there's no `Material`/BSDF type yet
+/// (that's Step 5), no area lights (v0's only light is `PointLight`, Step 6, no
+/// area-light emission), no participating media (Ch 11 deferred entirely), and
+/// no texture system (Ch 10). That makes `intersect`/`intersect_p` a plain
+/// passthrough to `Shape` for now — the point of splitting `Primitive` out from
+/// `Shape` at all is that this struct grows a `material`/`area_light` field
+/// later without changing anything that calls `Primitive::intersect`.
+pub struct GeometricPrimitive {
+    pub shape: Box<dyn Shape>,
+}
+
+impl GeometricPrimitive {
+    pub fn new(shape: Box<dyn Shape>) -> Self {
+        Self { shape }
+    }
+}
+
+impl Primitive for GeometricPrimitive {
+    fn bounds(&self) -> Bounds3 {
+        self.shape.bounds()
+    }
+
+    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<ShapeIntersection> {
+        self.shape.intersect(ray, t_max)
+    }
+
+    fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool {
+        self.shape.intersect_p(ray, t_max)
+    }
+}
+
+/// pbrt §7.1 — `NaiveAggregate`: itself a `Primitive`
+/// Will later be replaced by an acceleration structure like a BVH.
+/// Right now it's just a grouping of Primitives.
+pub struct NaiveAggregate {
+    pub primitives: Vec<Box<dyn Primitive>>,
+}
+
+impl NaiveAggregate {
+    pub fn new(primitives: Vec<Box<dyn Primitive>>) -> Self {
+        Self { primitives }
+    }
+}
+
+impl Primitive for NaiveAggregate {
+    fn bounds(&self) -> Bounds3 {
+        self.primitives
+            .iter()
+            .map(|p| p.bounds())
+            .reduce(|acc, bounds| acc.union(&bounds))
+            .unwrap_or(Bounds3::EMPTY)
+    }
+
+    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<ShapeIntersection> {
+        self.primitives.iter().fold(None, |closest, p| {
+            let current_t_max = closest.as_ref().map_or(t_max, |c| c.t_hit);
+            p.intersect(ray, current_t_max).or(closest)
+        })
+    }
+
+    fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool {
+        self.primitives.iter().any(|p| p.intersect_p(ray, t_max))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::{Point3, Transform, Vector3};
+    use crate::shapes::Sphere;
+
+    fn sphere_at(x: f32, radius: f32) -> Box<dyn Primitive> {
+        Box::new(GeometricPrimitive::new(Box::new(Sphere::new(
+            radius,
+            Transform::translate(Vector3::new(x, 0.0, 0.0)),
+        ))))
+    }
+
+    fn sphere_off_axis(radius: f32) -> Box<dyn Primitive> {
+        Box::new(GeometricPrimitive::new(Box::new(Sphere::new(
+            radius,
+            Transform::translate(Vector3::new(0.0, 1000.0, 0.0)),
+        ))))
+    }
+
+    fn ray_along_x() -> Ray {
+        Ray {
+            origin: Point3::new(-100.0, 0.0, 0.0),
+            direction: Vector3::new(1.0, 0.0, 0.0),
+        }
+    }
+
+    #[test]
+    fn empty_aggregate_bounds_is_empty() {
+        let aggregate = NaiveAggregate::new(vec![]);
+        assert_eq!(aggregate.bounds(), Bounds3::EMPTY);
+    }
+
+    #[test]
+    fn bounds_is_union_of_primitives() {
+        let aggregate = NaiveAggregate::new(vec![sphere_at(-5.0, 1.0), sphere_at(5.0, 1.0)]);
+        let bounds = aggregate.bounds();
+        assert!((bounds.min.0.x - -6.0).abs() < 1e-4);
+        assert!((bounds.max.0.x - 6.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn empty_aggregate_never_hits() {
+        let aggregate = NaiveAggregate::new(vec![]);
+        let ray = ray_along_x();
+        assert!(aggregate.intersect(&ray, f32::INFINITY).is_none());
+        assert!(!aggregate.intersect_p(&ray, f32::INFINITY));
+    }
+
+    #[test]
+    fn intersect_finds_closest_of_several_hits() {
+        // Ray travels along +x from far behind; three spheres lie in its path at
+        // x = -5, 0, 5. The closest hit should be the one at x = -5, regardless
+        // of the order the primitives were inserted in.
+        let aggregate = NaiveAggregate::new(vec![
+            sphere_at(5.0, 1.0),
+            sphere_at(-5.0, 1.0),
+            sphere_at(0.0, 1.0),
+        ]);
+        let ray = ray_along_x();
+
+        let hit = aggregate.intersect(&ray, f32::INFINITY).expect("should hit");
+        assert!((hit.intr.p.0.x - -6.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn intersect_p_true_when_anything_is_hit() {
+        let aggregate = NaiveAggregate::new(vec![sphere_at(0.0, 1.0)]);
+        let ray = ray_along_x();
+        assert!(aggregate.intersect_p(&ray, f32::INFINITY));
+    }
+
+    #[test]
+    fn intersect_p_false_when_nothing_is_hit() {
+        let aggregate = NaiveAggregate::new(vec![sphere_off_axis(1.0)]);
+        let ray = ray_along_x();
+        assert!(!aggregate.intersect_p(&ray, f32::INFINITY));
+    }
+
+    #[test]
+    fn respects_t_max() {
+        // The hit at x = -5 is at t = 95 along this ray; a t_max short of that
+        // should reject it entirely, not just fail to find it as "closest".
+        let aggregate = NaiveAggregate::new(vec![sphere_at(-5.0, 1.0)]);
+        let ray = ray_along_x();
+        assert!(aggregate.intersect(&ray, 90.0).is_none());
+        assert!(!aggregate.intersect_p(&ray, 90.0));
+    }
+}

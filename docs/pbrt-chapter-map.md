@@ -34,7 +34,7 @@ later as new `impl`s slotted behind the same interface — not as a rework.
       only (no lens, no ray differentials, no time sampling). Film interface, box
       filter only (no §5.4.3 reconstruction-filter importance sampling yet).
 - [x] **Step 2 — Ch 6 §6.1/§6.2: `Shape`** — Shape interface, Sphere only.
-- [ ] **Step 3 — Ch 7 §7.1/§7.2: `Primitive`** — Primitive interface (Shape + Material
+- [x] **Step 3 — Ch 7 §7.1/§7.2: `Primitive`** — Primitive interface (Shape + Material
       binding). "Aggregate" = flat linear scan for now — same interface a real BVH
       fills in later, so swapping it in later doesn't touch anything above it.
 - [ ] **Step 4 — Ch 8 §8.3/§8.4: `Sampler`** — Sampler interface, `IndependentSampler`
@@ -75,7 +75,7 @@ Russian roulette, multi-bounce paths, etc.
   - Note: sphere only for v0 (§6.2); triangle meshes (§6.5) come back once the
     pipeline works end to end. Skip the rest of the shape zoo (cylinders, disks,
     bilinear patches, curves) unless there's a specific need.
-- [ ] Ch 7 — Primitives and Intersection Acceleration — ⚠️ Adapt **(v0 Step 3)**
+- [x] Ch 7 — Primitives and Intersection Acceleration — ⚠️ Adapt **(v0 Step 3)**
   - Note: pbrt's BVH traversal (§7.3) is recursive-pointer based; WGSL has no
     recursion, so traversal must be a stackless or fixed-stack loop over a flat node
     buffer. v0 uses a flat linear-scan aggregate instead — same `Primitive`/
