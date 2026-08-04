@@ -5,6 +5,8 @@
 //! shaders/sampling.wgsl and must be kept in sync with this module by hand, since
 //! there is no shared source between host Rust and WGSL.
 
+use crate::geometry::Point2;
+use glam::IVec2;
 use rand::RngExt as _;
 use rand_pcg::Pcg32;
 
@@ -12,6 +14,7 @@ use rand_pcg::Pcg32;
 /// rather than a single value, so callers (later: the per-pixel/per-sample
 /// `IndependentSampler`) can derive independent, uncorrelated streams from
 /// related inputs like pixel coordinates.
+#[derive(Clone)]
 pub struct Rng(Pcg32);
 
 impl Rng {
@@ -22,6 +25,103 @@ impl Rng {
     /// Uniform float in [0, 1).
     pub fn uniform_f32(&mut self) -> f32 {
         self.0.random()
+    }
+
+    /// Jump `delta` steps ahead (or behind, via wraparound) in the current
+    /// stream, without drawing and discarding `delta` values. See
+    /// `Lcg64Xsh32::advance` (Brown, "Random Number Generation with Arbitrary
+    /// Stride," 1994) — same jump-ahead pbrt's own PCG32 exposes as `Advance`.
+    pub fn advance(&mut self, delta: u64) {
+        self.0.advance(delta);
+    }
+}
+
+pub trait Sampler {
+    fn samples_per_pixel(&self) -> u32;
+    fn start_pixel_sample(&mut self, p: IVec2, sample_index: u32, dimension: u32);
+    fn get_sample_1d(&mut self) -> f32;
+    fn get_sample_2d(&mut self) -> Point2;
+    fn get_pixel_2d(&mut self) -> Point2;
+
+    fn clone(&self) -> Box<dyn Sampler>;
+}
+
+/// pbrt's own PCG32 default starting state (`PCG32_DEFAULT_STATE` in
+/// pbrt.h). Only the *stream* needs to vary per pixel to get independent
+/// sequences (see `Rng`'s doc comment); the starting state can stay fixed,
+/// exactly like pbrt's `RNG::SetSequence` does. Reused verbatim here mostly
+/// as an homage — any fixed constant would do.
+const PCG32_DEFAULT_STATE: u64 = 0x853c49e6748fea9b;
+
+/// SplitMix64's finalizer — a small, well-known integer mixer. Used to turn
+/// `(pixel, base_seed)` into a well-distributed stream selector: naively
+/// packing those fields together (e.g. `x << 32 | y`) would leave large
+/// parts of the input barely affecting the output, which is exactly what a
+/// stream selector can't afford (two pixels landing on close streams would
+/// produce correlated sequences, per PCG's stream-independence guarantee
+/// only holding for the increment values it actually selects, not for
+/// whatever leftover bit pattern collides).
+fn mix64(z: u64) -> u64 {
+    let z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    let z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+    z ^ (z >> 31)
+}
+
+/// Folds `value` into `seed`, à la `boost::hash_combine` but with a proper
+/// mixer instead of a weak shift-xor formula.
+fn hash_combine(seed: u64, value: u64) -> u64 {
+    mix64(seed.wrapping_add(0x9e3779b97f4a7c15).wrapping_add(value))
+}
+
+/// Derives this pixel's PCG stream from its coordinates and the sampler's
+/// base seed. Matches pbrt's `Point2i` for pixel coordinates — same discrete
+/// type `Film::add_sample` already uses.
+fn pixel_stream(p: IVec2, base_seed: u64) -> u64 {
+    hash_combine(hash_combine(base_seed, p.x as u32 as u64), p.y as u32 as u64)
+}
+
+#[derive(Clone)]
+pub struct IndependentSampler {
+    rng: Rng,
+    base_seed: u64,
+    samples_per_pixel: u32,
+}
+
+impl IndependentSampler {
+    pub fn new(seed: u64, samples_per_pixel: u32) -> Self {
+        Self {
+            rng: Rng::new(PCG32_DEFAULT_STATE, seed),
+            base_seed: seed,
+            samples_per_pixel,
+        }
+    }
+}
+
+impl Sampler for IndependentSampler {
+    fn samples_per_pixel(&self) -> u32 {
+        self.samples_per_pixel
+    }
+
+    fn start_pixel_sample(&mut self, p: IVec2, sample_index: u32, dimension: u32) {
+        let stream = pixel_stream(p, self.base_seed);
+        self.rng = Rng::new(PCG32_DEFAULT_STATE, stream);
+        self.rng.advance(sample_index as u64 * 65536 + dimension as u64);
+    }
+
+    fn get_sample_1d(&mut self) -> f32 {
+        self.rng.uniform_f32()
+    }
+
+    fn get_sample_2d(&mut self) -> Point2 {
+        Point2::new(self.rng.uniform_f32(), self.rng.uniform_f32())
+    }
+
+    fn get_pixel_2d(&mut self) -> Point2 {
+        Point2::new(self.rng.uniform_f32(), self.rng.uniform_f32())
+    }
+
+    fn clone(&self) -> Box<dyn Sampler> {
+        Box::new(Clone::clone(self))
     }
 }
 

@@ -37,7 +37,7 @@ later as new `impl`s slotted behind the same interface — not as a rework.
 - [x] **Step 3 — Ch 7 §7.1/§7.2: `Primitive`** — Primitive interface (Shape + Material
       binding). "Aggregate" = flat linear scan for now — same interface a real BVH
       fills in later, so swapping it in later doesn't touch anything above it.
-- [ ] **Step 4 — Ch 8 §8.3/§8.4: `Sampler`** — Sampler interface, `IndependentSampler`
+- [x] **Step 4 — Ch 8 §8.3/§8.4: `Sampler`** — Sampler interface, `IndependentSampler`
       only (wraps the `Rng` from Step 0).
 - [ ] **Step 5 — Ch 9 §9.1/§9.2: `BSDF`** — BSDF interface, Diffuse (Lambertian) only.
 - [ ] **Step 6 — Ch 12 §12.1/§12.2: `Light`** — Light interface, `PointLight` only.
@@ -83,9 +83,18 @@ Russian roulette, multi-bounce paths, etc.
   - **Open decision**: hand-roll traversal (closer to book, portable to WebGPU) vs.
     delegate to wgpu's experimental `RAY_QUERY` / acceleration-structure feature
     (less code, native-only, unstable API). Pick before building the real BVH.
-- [ ] Ch 8 — Sampling and Reconstruction — ⚠️ Adapt **(v0 Step 4)**
+- [x] Ch 8 — Sampling and Reconstruction — ⚠️ Adapt **(v0 Step 4)**
   - Note: §8.3 Sampler interface, §8.4 `IndependentSampler` only for v0 (wraps the
     `Rng` from Ch 2). Stratified/Halton/Sobol' samplers (§8.5–§8.7) deferred.
+  - **Planned divergence (post-v0):** pbrt's `Sampler` interface bakes in a single
+    fixed `samples_per_pixel` used uniformly across the whole image — no per-pixel
+    variation. Intent here is to diverge from that once the integrator (Step 7)
+    exists: adaptive per-pixel sample counts driven by accumulated variance/energy
+    (read from `Film`, which already holds per-pixel running state), instead of
+    firefly clamping. Goal is better caustics/fireflies handling without the bias
+    clamping introduces. v0 Step 4 stays interface-faithful (fixed count); this is
+    a deliberate widening of the `Sampler`/render-loop architecture to revisit
+    afterward, not part of v0.
 
 ## Part III — Reflection and Materials
 
@@ -140,3 +149,9 @@ Russian roulette, multi-bounce paths, etc.
       revisit once multiple samples/threads can hit the same pixel
 - [ ] Shape set beyond v0: triangles only, or triangles + sphere (Ch 6)
 - [ ] Volumes: cut entirely from v1, or homogeneous-only stub (Ch 11)
+- [ ] Adaptive per-pixel sampling: pbrt's `Sampler` has one fixed `samples_per_pixel`
+      for the whole image. Post-v0 goal is per-pixel adaptive sample counts (driven
+      by `Film`-tracked variance/energy) to fix fireflies/caustics without clamping —
+      needs a render-loop/controller layer above `Sampler`, not a `Sampler` change
+      alone. Resolve design (and how it interacts with the wavefront queue structure
+      from Ch 15) once Step 7's integrator exists. (Ch 8)

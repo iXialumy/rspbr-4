@@ -7,6 +7,17 @@
 
 pub use glam::{Mat4, Vec2, Vec3, Vec3A, Vec4};
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point2(pub Vec2);
+
+impl Point2 {
+    pub const ZERO: Self = Self(Vec2::ZERO);
+
+    pub fn new(x: f32, y: f32) -> Self {
+        Self(Vec2::new(x, y))
+    }
+}
+
 /// A position. Distinct from [`Vector3`] so the type system catches the
 /// mistake of e.g. transforming a point with `Transform::apply_vector` (which
 /// silently drops translation) — pbrt keeps `Point3f`/`Vector3f` separate for
