@@ -57,6 +57,45 @@ impl Vector3 {
     }
 }
 
+/// An orthonormal coordinate frame, used to convert between world/render
+/// space and local shading space (where the frame's `z` axis is the shading
+/// normal) — used by the upcoming `Bsdf`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub x: Vector3,
+    pub y: Vector3,
+    pub z: Vector3,
+}
+
+impl Frame {
+    /// Builds a frame from a single (assumed already normalized-ish) `z`
+    /// axis, picking an arbitrary `x`/`y` perpendicular to it and to each
+    /// other. Uses the branchless construction from Duff, Burgess, Christensen,
+    /// Hery, Kensler, Liani, and Villemin, "Building an Orthonormal Basis,
+    /// Revisited" (JCGT 2017) — same one pbrt-v4 uses for `CoordinateSystem`.
+    /// See pbrt-v4 book, §3.7 "Frames":
+    /// <https://pbr-book.org/4ed/Geometry_and_Transformations/Frames>
+    pub fn from_z(z: Vector3) -> Self {
+        let z = z.normalize();
+        let sign = 1.0_f32.copysign(z.0.z);
+        let a = -1.0 / (sign + z.0.z);
+        let b = z.0.x * z.0.y * a;
+        let x = Vector3::new(1.0 + sign * z.0.x * z.0.x * a, sign * b, -sign * z.0.x);
+        let y = Vector3::new(b, sign + z.0.y * z.0.y * a, -z.0.y);
+        Self { x, y, z }
+    }
+
+    /// World/render space -> local frame space.
+    pub fn to_local(&self, v: Vector3) -> Vector3 {
+        Vector3::new(v.0.dot(self.x.0), v.0.dot(self.y.0), v.0.dot(self.z.0))
+    }
+
+    /// Local frame space -> world/render space.
+    pub fn from_local(&self, v: Vector3) -> Vector3 {
+        Vector3(self.x.0 * v.0.x + self.y.0 * v.0.y + self.z.0 * v.0.z)
+    }
+}
+
 /// `Point3 - Point3 = Vector3` — the displacement between two positions.
 impl std::ops::Sub for Point3 {
     type Output = Vector3;
