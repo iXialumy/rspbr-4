@@ -6,6 +6,7 @@
 //! chapters — see docs/pbrt-chapter-map.md at the workspace root for what each
 //! module does and where it deliberately diverges from the book.
 
+pub mod constants;
 pub mod error;
 pub mod geometry; // Ch 3: vectors, transforms, bounds, rays
 pub mod spectrum; // Ch 4: radiometry, color, SampledSpectrum

@@ -39,7 +39,7 @@ later as new `impl`s slotted behind the same interface — not as a rework.
       fills in later, so swapping it in later doesn't touch anything above it.
 - [x] **Step 4 — Ch 8 §8.3/§8.4: `Sampler`** — Sampler interface, `IndependentSampler`
       only (wraps the `Rng` from Step 0).
-- [ ] **Step 5 — Ch 9 §9.1/§9.2: `BSDF`** — BSDF interface, Diffuse (Lambertian) only.
+- [x] **Step 5 — Ch 9 §9.1/§9.2: `BSDF`** — BSDF interface, Diffuse (Lambertian) only.
 - [ ] **Step 6 — Ch 12 §12.1/§12.2: `Light`** — Light interface, `PointLight` only.
 - [ ] **Step 7 — Ch 13: `Integrator`** — the one integrator. First cut: direct
       lighting only (sample one light, one shadow ray, no bounce recursion) behind
@@ -98,7 +98,7 @@ Russian roulette, multi-bounce paths, etc.
 
 ## Part III — Reflection and Materials
 
-- [ ] Ch 9 — Reflection Models — ⚠️ Adapt **(v0 Step 5)**
+- [x] Ch 9 — Reflection Models — ⚠️ Adapt **(v0 Step 5)**
   - Note: pbrt's `TaggedPointer` polymorphism → Rust `enum` (host) + integer-tag
     `switch` (WGSL) once there's more than one BxDF; for v0, a single Diffuse
     (§9.2) implementation behind a `Bsdf` trait/interface is enough. Same dispatch

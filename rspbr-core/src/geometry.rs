@@ -5,6 +5,7 @@
 //! do the same host-side and build on `glam` rather than reimplementing a generic
 //! vector type.
 
+use std::ops::{Deref, DerefMut};
 pub use glam::{Mat4, Vec2, Vec3, Vec3A, Vec4};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,6 +29,43 @@ pub struct Point3(pub Vec3);
 /// A direction/offset. See [`Point3`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vector3(pub Vec3);
+
+impl Deref for Vector3 {
+    type Target = Vec3;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for Vector3 {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// A surface normal. Distinct from [`Vector3`] because it transforms
+/// differently under non-uniform scale (inverse-transpose — see
+/// [`Transform::apply_normal`]) — pbrt keeps `Normal3f` separate from
+/// `Vector3f` for the same reason. Converts explicitly to `Vector3` (via
+/// `.into()`) at call sites that need a plain direction, mirroring pbrt's own
+/// `Vector3f(ns)` casts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Normal3(pub Vec3);
+
+impl Normal3 {
+    pub const ZERO: Self = Self(Vec3::ZERO);
+
+    pub fn new(x: f32, y: f32, z: f32) -> Self {
+        Self(Vec3::new(x, y, z))
+    }
+}
+
+impl From<Normal3> for Vector3 {
+    fn from(n: Normal3) -> Self {
+        Vector3(n.0)
+    }
+}
 
 impl Point3 {
     pub const ZERO: Self = Self(Vec3::ZERO);
@@ -54,6 +92,12 @@ impl Vector3 {
 
     pub fn normalize(self) -> Self {
         Self(self.0.normalize())
+    }
+
+    /// True when `self` and `other` (assumed to be in the same local shading
+    /// frame) lie on the same side of the frame's `z = 0` plane.
+    pub fn same_hemisphere(self, other: Self) -> bool {
+        self.0.z * other.0.z > 0.0
     }
 }
 
@@ -83,6 +127,20 @@ impl Frame {
         let x = Vector3::new(1.0 + sign * z.0.x * z.0.x * a, sign * b, -sign * z.0.x);
         let y = Vector3::new(b, sign + z.0.y * z.0.y * a, -z.0.y);
         Self { x, y, z }
+    }
+
+    /// Builds a frame directly from its `x` and `z` axes (`y` is derived as
+    /// `cross(z, x)`), rather than constructing an arbitrary `x`/`y` from `z`
+    /// alone like [`Frame::from_z`]. Used when a real tangent direction is
+    /// available (e.g. `dpdu`) and should be preserved, instead of picking one
+    /// arbitrarily — pbrt's `Frame::FromXZ`. Assumes `x` and `z` are already
+    /// unit length and mutually orthogonal; doesn't re-orthogonalize them.
+    pub fn from_xz(x: Vector3, z: Vector3) -> Self {
+        Self {
+            x,
+            y: Vector3(z.0.cross(x.0)),
+            z,
+        }
     }
 
     /// World/render space -> local frame space.

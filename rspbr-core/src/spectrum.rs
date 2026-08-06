@@ -32,6 +32,36 @@ impl SampledSpectrum {
     }
 }
 
+impl std::ops::Add for SampledSpectrum {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self {
+        Self(self.0 + rhs.0)
+    }
+}
+
+impl std::ops::AddAssign for SampledSpectrum {
+    fn add_assign(&mut self, rhs: Self) {
+        self.0 += rhs.0;
+    }
+}
+
+impl std::ops::Mul<f32> for SampledSpectrum {
+    type Output = Self;
+
+    fn mul(self, rhs: f32) -> Self {
+        Self(self.0 * rhs)
+    }
+}
+
+impl std::ops::Div<f32> for SampledSpectrum {
+    type Output = Self;
+
+    fn div(self, rhs: f32) -> Self {
+        Self(self.0 / rhs)
+    }
+}
+
 /// §4.5 — Representing Spectral Distributions: a hero-wavelength sample set.
 ///
 /// pbrt's `SampledWavelengths` holds `NSpectrumSamples` (= 4, matching

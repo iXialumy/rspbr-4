@@ -5,10 +5,65 @@
 //! shaders/sampling.wgsl and must be kept in sync with this module by hand, since
 //! there is no shared source between host Rust and WGSL.
 
-use crate::geometry::Point2;
+use crate::geometry::{Point2, Vector3};
 use glam::IVec2;
 use rand::RngExt as _;
 use rand_pcg::Pcg32;
+use std::f32::consts::PI;
+
+/// §A.5.3 — samples a direction uniformly over the hemisphere `z >= 0`.
+pub fn sample_uniform_hemisphere(u: Point2) -> Vector3 {
+    let z = u.0.x;
+    let r = (1.0 - z * z).max(0.0).sqrt();
+    let phi = 2.0 * PI * u.0.y;
+    Vector3::new(r * phi.cos(), r * phi.sin(), z)
+}
+
+/// Constant over the hemisphere: solid angle is `2*Pi` steradians.
+pub fn uniform_hemisphere_pdf() -> f32 {
+    crate::constants::INV_2PI
+}
+
+/// PDF of cosine-weighted hemisphere sampling, given `cos_theta = wi.z` in
+/// local space (§A.5.3's `CosineHemispherePDF`).
+pub fn cosine_hemisphere_pdf(cos_theta: f32) -> f32 {
+    cos_theta * crate::constants::INV_PI
+}
+
+/// §A.5.1 — maps a unit-square sample to a uniform sample on the unit disk,
+/// via the Shirley–Chiu concentric mapping: lower distortion near the
+/// center than the naive polar mapping (`r = sqrt(u.x)`, `theta = 2*Pi*u.y`),
+/// which bunches samples together as `r -> 0`.
+pub fn sample_uniform_disk_concentric(u: Point2) -> Point2 {
+    let u_offset = Point2::new(2.0 * u.0.x - 1.0, 2.0 * u.0.y - 1.0);
+    if u_offset.0.x == 0.0 && u_offset.0.y == 0.0 {
+        return Point2::ZERO;
+    }
+
+    let (r, theta) = if u_offset.0.x.abs() > u_offset.0.y.abs() {
+        (
+            u_offset.0.x,
+            crate::constants::PI_OVER_4 * (u_offset.0.y / u_offset.0.x),
+        )
+    } else {
+        (
+            u_offset.0.y,
+            crate::constants::PI_OVER_2
+                - crate::constants::PI_OVER_4 * (u_offset.0.x / u_offset.0.y),
+        )
+    };
+    Point2::new(r * theta.cos(), r * theta.sin())
+}
+
+/// §A.5.3 — cosine-weighted hemisphere sampling via Malley's method:
+/// concentric-disk sample the base, then lift straight up to the hemisphere.
+/// Works because the disk's uniform-area measure, projected onto the
+/// hemisphere along `z`, is exactly the cosine-weighted solid-angle measure.
+pub fn sample_cosine_hemisphere(u: Point2) -> Vector3 {
+    let d = sample_uniform_disk_concentric(u);
+    let z = (1.0 - d.0.x * d.0.x - d.0.y * d.0.y).max(0.0).sqrt();
+    Vector3::new(d.0.x, d.0.y, z)
+}
 
 /// Thin wrapper around PCG32, seeded with an explicit (state, stream) pair
 /// rather than a single value, so callers (later: the per-pixel/per-sample
