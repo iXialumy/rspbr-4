@@ -40,7 +40,11 @@ later as new `impl`s slotted behind the same interface — not as a rework.
 - [x] **Step 4 — Ch 8 §8.3/§8.4: `Sampler`** — Sampler interface, `IndependentSampler`
       only (wraps the `Rng` from Step 0).
 - [x] **Step 5 — Ch 9 §9.1/§9.2: `BSDF`** — BSDF interface, Diffuse (Lambertian) only.
-- [ ] **Step 6 — Ch 12 §12.1/§12.2: `Light`** — Light interface, `PointLight` only.
+- [x] **Step 6 — Ch 12 §12.1/§12.2: `Light`** — Light interface, `PointLight` only.
+      Done. Also pulled §4.5's `Spectrum`/`SampledWavelengths` forward from a stub
+      to a real implementation (`Spectrum` trait + `ConstantSpectrum`) rather than
+      have `PointLight::intensity` narrow to a bare `SampledSpectrum` and need a
+      refactor later.
 - [ ] **Step 7 — Ch 13: `Integrator`** — the one integrator. First cut: direct
       lighting only (sample one light, one shadow ray, no bounce recursion) behind
       the same interface slot the full multi-bounce path tracer fills in later.
@@ -60,6 +64,13 @@ Russian roulette, multi-bounce paths, etc.
     generics — GPU side commits to concrete `f32`/`vec3<f32>` from the start.
 - [ ] Ch 4 — Radiometry, Spectra, and Color — ✅ Follow
   - Note: `SampledSpectrum` (hero-wavelength, 4 samples) maps directly to `vec4<f32>`.
+  - Note: `Spectrum`/`SampledWavelengths` (§4.5) pulled forward and implemented during
+    v0 Step 6, to unblock `PointLight::intensity` without narrowing it. Currently
+    just the trait/struct shape plus `ConstantSpectrum` — `DenselySampledSpectrum`/
+    `PiecewiseLinearSpectrum`/`BlackbodySpectrum` slot in later behind the same
+    `Spectrum` trait. RGB-to-spectrum types (`RGBAlbedoSpectrum` et al.) need the
+    Jakob–Hanika coefficient table this repo doesn't have — deferred as a genuinely
+    separate, data-dependent subsystem, not a narrowing that costs a refactor.
 
 ## Part II — Scene Representation
 
@@ -113,9 +124,16 @@ Russian roulette, multi-bounce paths, etc.
 
 ## Part IV — Light Transport
 
-- [ ] Ch 12 — Light Sources — ⚠️ Adapt **(v0 Step 6)**
+- [x] Ch 12 — Light Sources — ⚠️ Adapt **(v0 Step 6)**
   - Note: §12.1 Light interface, §12.2 `PointLight` only for v0. Area/infinite
     lights (§12.4, §12.5) deferred.
+  - Note: pbrt's `LightSampleContext`/`SurfaceInteraction` use `Point3fi`
+    (interval-valued, error-tracked position) so shadow/bounce ray origins can be
+    offset by a precision-correct amount (`OffsetRayOrigin`, §6.8) instead of a
+    fixed epsilon. v0 narrows this to plain `Point3` everywhere, matching the rest
+    of the v0 `SurfaceInteraction`. Revisit once Step 7's shadow rays exist and
+    self-intersection ("shadow acne") shows up — see the `Point3fi` open decision
+    below.
 - [ ] Ch 13 — Light Transport I: Surface Reflection — ⚠️ Adapt **(v0 Step 7 — the integrator)**
   - Note: this is the one integrator we build — equivalent to pbrt's `PathIntegrator`
     (unidirectional, next-event estimation + MIS + Russian roulette, once fully
@@ -155,3 +173,9 @@ Russian roulette, multi-bounce paths, etc.
       needs a render-loop/controller layer above `Sampler`, not a `Sampler` change
       alone. Resolve design (and how it interacts with the wavefront queue structure
       from Ch 15) once Step 7's integrator exists. (Ch 8)
+- [ ] `Point3fi`/error-tracked positions: v0 uses plain `Point3` for hit points
+      (`SurfaceInteraction`, `LightSampleContext`) with no rounding-error bound, so
+      shadow-ray-origin offsetting has no principled epsilon yet. Decide whether to
+      add `Interval`/`Point3fi` properly or a deliberate simplified error-bound
+      scheme once Step 7's shadow rays exist and self-intersection artifacts appear
+      (Ch 3 §3.9.4, Ch 6 §6.8).

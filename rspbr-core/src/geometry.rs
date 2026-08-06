@@ -59,6 +59,10 @@ impl Normal3 {
     pub fn new(x: f32, y: f32, z: f32) -> Self {
         Self(Vec3::new(x, y, z))
     }
+
+    pub fn normalize(self) -> Self {
+        Self(self.0.normalize())
+    }
 }
 
 impl From<Normal3> for Vector3 {
@@ -262,8 +266,8 @@ impl Transform {
     /// already stored, so this is `(m_inv)^T` applied as a direction (no
     /// translation). Caller normalizes afterward if needed — this can change
     /// length under scale.
-    pub fn apply_normal(&self, n: Vector3) -> Vector3 {
-        Vector3(self.m_inv.transpose().transform_vector3(n.0))
+    pub fn apply_normal(&self, n: Normal3) -> Normal3 {
+        Normal3(self.m_inv.transpose().transform_vector3(n.0))
     }
 
     pub fn inverse(&self) -> Self {

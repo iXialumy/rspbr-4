@@ -5,12 +5,14 @@
 //! knowing anything about wgpu or WGSL.
 
 use crate::camera::PerspectiveCamera;
+use crate::light::Light;
 use crate::shapes::TriangleMesh;
 
 #[derive(Default)]
 pub struct Scene {
     pub camera: Option<PerspectiveCamera>,
     pub meshes: Vec<TriangleMesh>,
+    pub lights: Vec<Box<dyn Light>>,
 }
 
 impl Scene {
@@ -25,6 +27,11 @@ impl Scene {
 
     pub fn add_mesh(&mut self, mesh: TriangleMesh) -> &mut Self {
         self.meshes.push(mesh);
+        self
+    }
+
+    pub fn add_light(&mut self, light: Box<dyn Light>) -> &mut Self {
+        self.lights.push(light);
         self
     }
 }

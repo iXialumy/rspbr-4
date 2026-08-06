@@ -7,7 +7,7 @@
 //! `PointLight` (Step 6, no area lights), so that's a whole subsystem cut, not a
 //! narrowing of something else depends on.
 
-use crate::geometry::{Bounds3, Point3, Ray, Transform, Vector3};
+use crate::geometry::{Bounds3, Normal3, Point3, Ray, Transform, Vector3};
 use glam::Vec3;
 
 /// Host-side triangle mesh, flattened to buffers before upload to the GPU.
@@ -27,7 +27,7 @@ pub struct TriangleMesh {
 /// lives here for now since `Shape` is its only consumer so far.
 pub struct SurfaceInteraction {
     pub p: Point3,
-    pub n: Vector3,
+    pub n: Normal3,
 }
 
 /// §6.1 `ShapeIntersection`: a hit plus how far along the ray it occurred.
@@ -151,7 +151,7 @@ impl Sphere {
         // A sphere is centered at the object-space origin, so the outward
         // object-space normal at any surface point is just that point's own
         // direction from the origin.
-        let n_object = (isect.object_point - Point3::ZERO).normalize();
+        let n_object = Normal3((isect.object_point - Point3::ZERO).normalize().0);
 
         SurfaceInteraction {
             p: render_from_object.apply_point(isect.object_point),
@@ -191,7 +191,7 @@ mod tests {
         assert!((a.0 - b.0).length() < 1e-4, "{a:?} != {b:?}");
     }
 
-    fn assert_vector_approx_eq(a: Vector3, b: Vector3) {
+    fn assert_normal_approx_eq(a: Normal3, b: Normal3) {
         assert!((a.0 - b.0).length() < 1e-4, "{a:?} != {b:?}");
     }
 
@@ -222,7 +222,7 @@ mod tests {
         let hit = sphere.intersect(&ray, f32::INFINITY).expect("should hit");
         assert!((hit.t_hit - 4.0).abs() < 1e-4);
         assert_point_approx_eq(hit.intr.p, Point3::new(0.0, 0.0, 1.0));
-        assert_vector_approx_eq(hit.intr.n, Vector3::new(0.0, 0.0, 1.0));
+        assert_normal_approx_eq(hit.intr.n, Normal3::new(0.0, 0.0, 1.0));
         assert!(sphere.intersect_p(&ray, f32::INFINITY));
     }
 
@@ -248,7 +248,7 @@ mod tests {
 
         let hit = sphere.intersect(&ray, f32::INFINITY).expect("should hit");
         assert_point_approx_eq(hit.intr.p, Point3::new(3.0, 0.0, 1.0));
-        assert_vector_approx_eq(hit.intr.n, Vector3::new(0.0, 0.0, 1.0));
+        assert_normal_approx_eq(hit.intr.n, Normal3::new(0.0, 0.0, 1.0));
     }
 
     #[test]
