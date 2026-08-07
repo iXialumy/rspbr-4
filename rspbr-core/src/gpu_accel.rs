@@ -67,12 +67,19 @@ fn push_spectrum(spectrum: &Spectrum, pool: &mut Vec<[f32; 2]>) -> GpuSpectrum {
     }
 }
 
-/// Plain-data description of one primitive, pending upload. v0: sphere + diffuse only.
+/// Plain-data description of one primitive, pending upload. v0: sphere shape,
+/// one of three smooth materials. `reflectance` is diffuse-only; `eta`/`k`
+/// are conductor-only (`eta` doubles as dielectric's scalar IOR, stored as a
+/// `Constant` `GpuSpectrum` — no separate raw-f32 field needed). Unused
+/// fields per material are zeroed, not meaningfully read on the GPU side.
 #[derive(Clone, Copy, Debug)]
 pub struct GpuPrimitiveDesc {
     pub center: [f32; 3],
     pub radius: f32,
+    pub material_tag: u32,
     pub reflectance: GpuSpectrum,
+    pub eta: GpuSpectrum,
+    pub k: GpuSpectrum,
 }
 
 /// Per-primitive metadata a hit needs. Mirrors the same-named struct in
@@ -83,8 +90,10 @@ pub struct GpuPrimitive {
     pub center: [f32; 3],
     pub radius: f32,
     pub material_tag: u32,
+    pub _pad0: [u32; 3],
     pub reflectance: GpuSpectrum,
-    pub _pad: [u32; 3],
+    pub eta: GpuSpectrum,
+    pub k: GpuSpectrum,
 }
 
 /// Plain-data description of one light, pending upload. v0: `PointLight` only.
@@ -220,9 +229,11 @@ impl SceneAccelerationStructure {
             .map(|p| GpuPrimitive {
                 center: p.center,
                 radius: p.radius,
-                material_tag: crate::wavefront::MaterialTag::Diffuse as u32,
+                material_tag: p.material_tag,
+                _pad0: [0; 3],
                 reflectance: p.reflectance,
-                _pad: [0; 3],
+                eta: p.eta,
+                k: p.k,
             })
             .collect();
         let primitives_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -356,17 +367,47 @@ fn flatten_primitives(
     }
 }
 
+/// `GpuSpectrum` for a field a given material doesn't use — never sampled on
+/// the GPU side, so any zero `Constant` works.
+fn unused_spectrum() -> GpuSpectrum {
+    GpuSpectrum { tag: SPECTRUM_TAG_CONSTANT, offset: 0, count: 0, constant_value: 0.0 }
+}
+
 /// `radius` is taken as-is — correct for translate-only transforms (every
 /// current scene), not a general answer under non-uniform scale.
 fn gpu_primitive_desc(primitive: &GeometricPrimitive, spectrum_pool: &mut Vec<[f32; 2]>) -> GpuPrimitiveDesc {
+    use crate::wavefront::MaterialTag;
+
     let Shape::Sphere(sphere) = &primitive.shape;
     let center = sphere.render_from_object.apply_point(Point3::ZERO);
-    let Material::Diffuse(diffuse) = &primitive.material;
+    let center = [center.0.x, center.0.y, center.0.z];
+    let radius = sphere.radius;
 
-    GpuPrimitiveDesc {
-        center: [center.0.x, center.0.y, center.0.z],
-        radius: sphere.radius,
-        reflectance: push_spectrum(&diffuse.reflectance, spectrum_pool),
+    match &primitive.material {
+        Material::Diffuse(diffuse) => GpuPrimitiveDesc {
+            center,
+            radius,
+            material_tag: MaterialTag::Diffuse as u32,
+            reflectance: push_spectrum(&diffuse.reflectance, spectrum_pool),
+            eta: unused_spectrum(),
+            k: unused_spectrum(),
+        },
+        Material::Conductor(conductor) => GpuPrimitiveDesc {
+            center,
+            radius,
+            material_tag: MaterialTag::Conductor as u32,
+            reflectance: unused_spectrum(),
+            eta: push_spectrum(&conductor.eta, spectrum_pool),
+            k: push_spectrum(&conductor.k, spectrum_pool),
+        },
+        Material::Dielectric(dielectric) => GpuPrimitiveDesc {
+            center,
+            radius,
+            material_tag: MaterialTag::Dielectric as u32,
+            reflectance: unused_spectrum(),
+            eta: GpuSpectrum { tag: SPECTRUM_TAG_CONSTANT, offset: 0, count: 0, constant_value: dielectric.eta },
+            k: unused_spectrum(),
+        },
     }
 }
 

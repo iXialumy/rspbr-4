@@ -104,10 +104,24 @@ pub struct EscapedRayWorkItem {
 
 /// One of pbrt's `TaggedPointer` material types, one hand-written WGSL entry
 /// point per variant (no generics in WGSL). Adding a material means adding a
-/// variant, queue buffer, and entry point — not restructuring dispatch.
+/// variant to `ALL`, a queue buffer, and an entry point — not restructuring dispatch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MaterialTag {
     Diffuse = 0,
+    Conductor = 1,
+    Dielectric = 2,
+}
+
+impl MaterialTag {
+    pub const ALL: [MaterialTag; 3] = [MaterialTag::Diffuse, MaterialTag::Conductor, MaterialTag::Dielectric];
+
+    fn label(self) -> &'static str {
+        match self {
+            MaterialTag::Diffuse => "diffuse",
+            MaterialTag::Conductor => "conductor",
+            MaterialTag::Dielectric => "dielectric",
+        }
+    }
 }
 
 /// One ray queue: wave-slot indices plus an atomic append counter. Two
@@ -158,7 +172,7 @@ impl MaterialEvalQueue {
     }
 }
 
-/// One `@group(0)` entry per binding in shaders/wavefront.wgsl (0–17).
+/// One `@group(0)` entry per binding in shaders/wavefront.wgsl (0–21).
 /// Shared explicitly by every pipeline (rather than each deriving its own
 /// implicit layout) so two `BindGroup`s built against it — differing only in
 /// which `RayQueue` is bound at slots 2–5 — can swap under any pipeline for
@@ -189,22 +203,36 @@ fn bind_group_layout_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
         buffer(5, storage),      // ray_queue_b_count
         buffer(6, storage),      // diffuse_eval_queue
         buffer(7, storage),      // diffuse_eval_queue_count
-        buffer(8, storage),      // shadow_queue
-        buffer(9, storage),      // shadow_queue_count
-        buffer(10, storage),     // escaped_ray_queue
-        buffer(11, storage),     // escaped_ray_queue_count
-        buffer(12, storage),     // film
+        buffer(8, storage),      // conductor_eval_queue
+        buffer(9, storage),      // conductor_eval_queue_count
+        buffer(10, storage),     // dielectric_eval_queue
+        buffer(11, storage),     // dielectric_eval_queue_count
+        buffer(12, storage),     // shadow_queue
+        buffer(13, storage),     // shadow_queue_count
+        buffer(14, storage),     // escaped_ray_queue
+        buffer(15, storage),     // escaped_ray_queue_count
+        buffer(16, storage),     // film
         wgpu::BindGroupLayoutEntry {
-            binding: 13, // scene_tlas
+            binding: 17, // scene_tlas
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::AccelerationStructure { vertex_return: false },
             count: None,
         },
-        buffer(14, storage_ro),  // primitives
-        buffer(15, storage_ro),  // spectrum_samples (spectrum.wgsl)
-        buffer(16, storage_ro),  // lights
-        buffer(17, uniform),     // camera
+        buffer(18, storage_ro),  // primitives
+        buffer(19, storage_ro),  // spectrum_samples (spectrum.wgsl)
+        buffer(20, storage_ro),  // lights
+        buffer(21, uniform),     // camera
     ]
+}
+
+/// Binding pair `(items, count)` for each `MaterialTag`'s eval queue, in the
+/// fixed order the layout/shader hardcode (bindings 6–11).
+fn material_queue_bindings(tag: MaterialTag) -> (u32, u32) {
+    match tag {
+        MaterialTag::Diffuse => (6, 7),
+        MaterialTag::Conductor => (8, 9),
+        MaterialTag::Dielectric => (10, 11),
+    }
 }
 
 /// The wavefront kernels, in dispatch order. `bind_group_layout` is exposed
@@ -256,10 +284,13 @@ impl WavefrontPipelines {
         Self {
             generate_camera_rays: make("generate_camera_rays", "generate_camera_rays"),
             intersect_closest: make("intersect_closest", "intersect_closest"),
-            material_shade_pipelines: vec![(
-                MaterialTag::Diffuse,
-                make("shade_and_sample_diffuse", "shade_and_sample_diffuse"),
-            )],
+            material_shade_pipelines: MaterialTag::ALL
+                .iter()
+                .map(|&tag| {
+                    let entry_point = format!("shade_and_sample_{}", tag.label());
+                    (tag, make(&entry_point, &entry_point))
+                })
+                .collect(),
             intersect_shadow: make("intersect_shadow", "intersect_shadow"),
             accumulate_and_compact: make("accumulate_and_compact", "accumulate_and_compact"),
             bind_group_layout,
@@ -303,11 +334,13 @@ impl WavefrontBuffers {
         let ray_queue_a = RayQueue::new(device, capacity, "wavefront ray queue a");
         let ray_queue_b = RayQueue::new(device, capacity, "wavefront ray queue b");
 
-        // One queue per registered `MaterialTag` — currently just Diffuse.
-        let material_eval_queues = vec![(
-            MaterialTag::Diffuse,
-            MaterialEvalQueue::new(device, capacity, "wavefront diffuse eval queue"),
-        )];
+        let material_eval_queues = MaterialTag::ALL
+            .iter()
+            .map(|&tag| {
+                let label = format!("wavefront {} eval queue", tag.label());
+                (tag, MaterialEvalQueue::new(device, capacity, &label))
+            })
+            .collect();
 
         let shadow_queue = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("wavefront shadow queue"),
@@ -367,9 +400,9 @@ impl WavefrontBuffers {
 /// parity.
 ///
 /// Also why `accumulate_and_compact` only resets binding 3 (this bounce's
-/// current-queue count), never binding 5: that holds the count
-/// `shade_and_sample_diffuse` just wrote for next bounce, read via the other
-/// bind group — resetting it here would erase it unread.
+/// current-queue count), never binding 5: that holds the count a shade
+/// kernel just wrote for next bounce, read via the other bind group —
+/// resetting it here would erase it unread.
 pub struct WavefrontBindGroups {
     pub even: wgpu::BindGroup,
     pub odd: wgpu::BindGroup,
@@ -382,51 +415,44 @@ impl WavefrontBindGroups {
         buffers: &WavefrontBuffers,
         scene: &crate::gpu_accel::GpuScene,
     ) -> Self {
-        // v0: exactly one MaterialEvalQueue (Diffuse).
-        let diffuse_queue = &buffers
-            .material_eval_queues
-            .iter()
-            .find(|(tag, _)| *tag == MaterialTag::Diffuse)
-            .expect("wavefront diffuse eval queue must exist")
-            .1;
-
         let make = |label: &str, current: &RayQueue, next: &RayQueue| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: buffers.wave_config.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: buffers.path_states.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: current.slots.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: current.count.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: next.slots.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 5, resource: next.count.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 6, resource: diffuse_queue.items.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 7, resource: diffuse_queue.count.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 8, resource: buffers.shadow_queue.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 9, resource: buffers.shadow_queue_count.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 10, resource: buffers.escaped_ray_queue.as_entire_binding() },
-                    wgpu::BindGroupEntry {
-                        binding: 11,
-                        resource: buffers.escaped_ray_queue_count.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry { binding: 12, resource: buffers.film.as_entire_binding() },
-                    wgpu::BindGroupEntry {
-                        binding: 13,
-                        resource: wgpu::BindingResource::AccelerationStructure(&scene.acceleration.tlas),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 14,
-                        resource: scene.acceleration.primitives.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 15,
-                        resource: scene.acceleration.spectrum_samples.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry { binding: 16, resource: scene.acceleration.lights.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 17, resource: scene.camera_uniform.as_entire_binding() },
-                ],
-            })
+            let mut entries = vec![
+                wgpu::BindGroupEntry { binding: 0, resource: buffers.wave_config.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: buffers.path_states.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: current.slots.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: current.count.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: next.slots.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: next.count.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 12, resource: buffers.shadow_queue.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 13, resource: buffers.shadow_queue_count.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 14, resource: buffers.escaped_ray_queue.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: buffers.escaped_ray_queue_count.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry { binding: 16, resource: buffers.film.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 17,
+                    resource: wgpu::BindingResource::AccelerationStructure(&scene.acceleration.tlas),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: scene.acceleration.primitives.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 19,
+                    resource: scene.acceleration.spectrum_samples.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry { binding: 20, resource: scene.acceleration.lights.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 21, resource: scene.camera_uniform.as_entire_binding() },
+            ];
+            for &(tag, ref queue) in &buffers.material_eval_queues {
+                let (items_binding, count_binding) = material_queue_bindings(tag);
+                entries.push(wgpu::BindGroupEntry { binding: items_binding, resource: queue.items.as_entire_binding() });
+                entries.push(wgpu::BindGroupEntry { binding: count_binding, resource: queue.count.as_entire_binding() });
+            }
+
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
         };
 
         Self {
@@ -493,18 +519,12 @@ impl WavefrontState {
             workgroups,
         );
 
-        let shade_pipeline = &self
-            .pipelines
-            .material_shade_pipelines
-            .iter()
-            .find(|(tag, _)| *tag == MaterialTag::Diffuse)
-            .expect("wavefront diffuse shade pipeline must exist")
-            .1;
-
         for bounce in 0..config.max_depth {
             let bind_group = self.bind_groups.for_bounce(bounce);
             dispatch("intersect_closest", &self.pipelines.intersect_closest, bind_group, workgroups);
-            dispatch("shade_and_sample_diffuse", shade_pipeline, bind_group, workgroups);
+            for (tag, pipeline) in &self.pipelines.material_shade_pipelines {
+                dispatch(tag.label(), pipeline, bind_group, workgroups);
+            }
             dispatch("intersect_shadow", &self.pipelines.intersect_shadow, bind_group, workgroups);
             dispatch("accumulate_and_compact", &self.pipelines.accumulate_and_compact, bind_group, 1);
         }
@@ -569,13 +589,19 @@ mod tests {
         assert!(error.is_none(), "wavefront shader validation error: {error:?}");
     }
 
-    /// A tiny (2x2, one sample, one bounce) real scene pushed through
+    /// A tiny (4x4, one sample, 4-bounce) real scene — one sphere each of
+    /// diffuse/conductor/dielectric, side by side — pushed through
     /// `GpuScene::from_scene` + one `dispatch_wave`. Where
     /// `wavefront_shader_compiles_on_gpu` only proves the WGSL is
     /// well-formed, this proves the bind groups actually match what the
     /// compiled pipelines expect — a mismatch only shows up as a dispatch-time
     /// validation error. Also checks every sample contributed weight 1.0
-    /// exactly once, catching a dropped/double-counted path.
+    /// exactly once: with 4 bounces budgeted, a conductor/dielectric ray is
+    /// likely to survive to the last one without a natural termination
+    /// (misses are rare with 3 spheres filling the frame, and neither
+    /// material can zero `beta` outright), which is exactly the case that
+    /// exposed the "surviving to `max_depth` drops its weight" bug fixed in
+    /// wavefront.wgsl's shade kernels.
     #[test]
     #[ignore = "requires a GPU with RAY_QUERY + SHADER_INT64 (Vulkan)"]
     fn wavefront_dispatch_wave_runs_without_validation_errors() {
@@ -585,7 +611,7 @@ mod tests {
         use crate::geometry::{Bounds2, Transform, Vec2, Vector3};
         use crate::gpu_accel::GpuScene;
         use crate::light::{Light, PointLight};
-        use crate::material::{DiffuseMaterial, Material};
+        use crate::material::{ConductorMaterial, DielectricMaterial, DiffuseMaterial, Material};
         use crate::scene::Scene;
         use crate::shapes::{Shape, Sphere};
         use crate::spectrum::{ConstantSpectrum, Spectrum};
@@ -594,28 +620,39 @@ mod tests {
 
         let mut scene = Scene::new();
         scene.add_primitive(Primitive::Geometric(GeometricPrimitive::new(
-            Shape::Sphere(Sphere::new(1.0, Transform::IDENTITY)),
+            Shape::Sphere(Sphere::new(0.7, Transform::translate(Vector3::new(-1.5, 0.0, 0.0)))),
             Material::Diffuse(DiffuseMaterial::new(Spectrum::Constant(ConstantSpectrum::new(0.8)))),
         )));
+        scene.add_primitive(Primitive::Geometric(GeometricPrimitive::new(
+            Shape::Sphere(Sphere::new(0.7, Transform::IDENTITY)),
+            Material::Conductor(ConductorMaterial::new(
+                Spectrum::Constant(ConstantSpectrum::new(0.2)),
+                Spectrum::Constant(ConstantSpectrum::new(3.0)),
+            )),
+        )));
+        scene.add_primitive(Primitive::Geometric(GeometricPrimitive::new(
+            Shape::Sphere(Sphere::new(0.7, Transform::translate(Vector3::new(1.5, 0.0, 0.0)))),
+            Material::Dielectric(DielectricMaterial::new(1.5)),
+        )));
         scene.add_light(Light::Point(PointLight::new(
-            Transform::translate(Vector3::new(0.0, 0.0, 5.0)),
-            Spectrum::Constant(ConstantSpectrum::new(10.0)),
+            Transform::translate(Vector3::new(2.0, 3.0, -4.0)),
+            Spectrum::Constant(ConstantSpectrum::new(50.0)),
             1.0,
         )));
-        let film: Box<dyn crate::film::Film> = Box::new(RgbFilm::new(2, 2));
+        let film: Box<dyn crate::film::Film> = Box::new(RgbFilm::new(4, 4));
         scene.set_camera(PerspectiveCamera::new(
-            Transform::translate(Vector3::new(0.0, 0.0, -5.0)),
+            Transform::translate(Vector3::new(0.0, 0.0, -8.0)),
             film,
-            60.0,
+            50.0,
             Bounds2 { min: Vec2::new(-1.0, -1.0), max: Vec2::new(1.0, 1.0) },
         ));
 
         let gpu_scene = GpuScene::from_scene(&gpu, &scene);
         let config = WaveConfig {
-            samples_per_wave: 4,
-            image_width: 2,
-            image_height: 2,
-            max_depth: 1,
+            samples_per_wave: 16,
+            image_width: 4,
+            image_height: 4,
+            max_depth: 4,
             light_count: gpu_scene.acceleration.light_count,
             base_seed_hi: 0,
             base_seed_lo: 0,

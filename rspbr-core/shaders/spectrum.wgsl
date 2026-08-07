@@ -19,7 +19,7 @@ struct GpuSpectrum {
 }
 
 // Shared pool backing every `GpuSpectrum` a scene references.
-@group(0) @binding(15) var<storage, read> spectrum_samples: array<vec2<f32>>;
+@group(0) @binding(19) var<storage, read> spectrum_samples: array<vec2<f32>>;
 
 /// Mirrors `Spectrum::eval`. Linear scan, not binary search — spectra here
 /// have only a handful of samples.

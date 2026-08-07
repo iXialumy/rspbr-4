@@ -14,7 +14,7 @@
 //! those are a narrowing of `Material::GetBxDF` itself — they're separate
 //! methods/materials this crate doesn't have yet.
 
-use crate::bxdf::{BxDF, DiffuseBxDF};
+use crate::bxdf::{BxDF, ConductorBxDF, DielectricBxDF, DiffuseBxDF};
 use crate::geometry::{Normal3, Point3};
 use crate::shapes::SurfaceInteraction;
 use crate::spectrum::{SampledWavelengths, Spectrum};
@@ -52,6 +52,8 @@ impl From<&SurfaceInteraction> for MaterialEvalContext {
 /// and `dyn Trait` doesn't. See that module's doc comment.
 pub enum Material {
     Diffuse(DiffuseMaterial),
+    Conductor(ConductorMaterial),
+    Dielectric(DielectricMaterial),
 }
 
 impl Material {
@@ -61,6 +63,8 @@ impl Material {
     pub fn get_bxdf(&self, ctx: &MaterialEvalContext, lambda: &SampledWavelengths) -> Box<dyn BxDF> {
         match self {
             Material::Diffuse(m) => m.get_bxdf(ctx, lambda),
+            Material::Conductor(m) => m.get_bxdf(lambda),
+            Material::Dielectric(m) => m.get_bxdf(),
         }
     }
 }
@@ -82,5 +86,41 @@ impl DiffuseMaterial {
 impl DiffuseMaterial {
     fn get_bxdf(&self, _ctx: &MaterialEvalContext, lambda: &SampledWavelengths) -> Box<dyn BxDF> {
         Box::new(DiffuseBxDF::new(self.reflectance.sample(lambda)))
+    }
+}
+
+/// pbrt §10.5.4 — Conductor Material, narrowed to `ConductorBxDF`'s smooth-only
+/// scope (no roughness texture). `eta`/`k` are the metal's complex IOR, same
+/// as pbrt's `metal-*-eta`/`metal-*-k` spectra.
+pub struct ConductorMaterial {
+    pub eta: Spectrum,
+    pub k: Spectrum,
+}
+
+impl ConductorMaterial {
+    pub fn new(eta: Spectrum, k: Spectrum) -> Self {
+        Self { eta, k }
+    }
+
+    fn get_bxdf(&self, lambda: &SampledWavelengths) -> Box<dyn BxDF> {
+        Box::new(ConductorBxDF::new(self.eta.sample(lambda), self.k.sample(lambda)))
+    }
+}
+
+/// pbrt §10.5.5 — Dielectric Material, narrowed to `DielectricBxDF`'s
+/// smooth-only scope. `eta` is a plain `f32`, not a `Spectrum`: v0 has no
+/// dispersive (wavelength-dependent) glass, matching `PerspectiveCamera`'s
+/// non-dispersive lens narrowing.
+pub struct DielectricMaterial {
+    pub eta: f32,
+}
+
+impl DielectricMaterial {
+    pub fn new(eta: f32) -> Self {
+        Self { eta }
+    }
+
+    fn get_bxdf(&self) -> Box<dyn BxDF> {
+        Box::new(DielectricBxDF::new(self.eta))
     }
 }

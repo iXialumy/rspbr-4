@@ -208,11 +208,25 @@ Russian roulette, multi-bounce paths, etc.
 
 ## Part III — Reflection and Materials
 
-- [x] Ch 9 — Reflection Models — ⚠️ Adapt **(v0 Step 5)**
+- [x] Ch 9 — Reflection Models — ⚠️ Adapt **(v0 Step 5; Conductor/Dielectric added 2026-08-07)**
   - Note: pbrt's `TaggedPointer` polymorphism → Rust `enum` (host) + integer-tag
     `switch` (WGSL) once there's more than one BxDF; for v0, a single Diffuse
     (§9.2) implementation behind a `Bsdf` trait/interface is enough. Same dispatch
     pattern will apply to Ch 10 and Ch 12 once they grow multiple implementations.
+  - Note (2026-08-07): `ConductorBxDF`/`DielectricBxDF` (§9.5/§9.6) added, CPU
+    (`bxdf.rs`) and GPU (`shaders/wavefront.wgsl`) both, narrowed to the
+    perfectly smooth case — no `TrowbridgeReitzDistribution` roughness yet, so
+    these are a mirror and clear glass, not brushed metal or frosted glass.
+    Both are delta distributions (`f`/`pdf` are 0, all weight in `sample_f`),
+    so neither participates in NEE — matches pbrt's `EffectivelySmooth` skip.
+    Wiring this up surfaced a real GPU-only bug: a path surviving to the
+    wave's last configured bounce without terminating (common for a
+    conductor's near-total reflectance or a non-absorptive dielectric) never
+    had its film weight paid, since weight was only credited at explicit
+    termination points and the "ran out of bounce budget while still alive"
+    case had none. Fixed in all three `shade_and_sample_*` kernels (the
+    existing diffuse one had the same latent bug, just rarely visible since
+    diffuse albedo < 1 usually terminates a path before max_depth).
 - [ ] Ch 10 — Textures and Materials — ⚠️ Adapt
   - Note: same dispatch pattern as Ch 9. Image textures actually get simpler on
     GPU — `texture_2d` + hardware sampling replaces pbrt's own filtering/mipmap code.

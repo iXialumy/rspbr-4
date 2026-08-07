@@ -4,15 +4,16 @@
 //! wavefront.rs concatenates ahead of this file into one shader module.
 //!
 //! Kernel pipeline: `generate_camera_rays` seeds `path_states` and
-//! `ray_queue_a` -> `intersect_closest` traces hits into
-//! `diffuse_eval_queue` (misses go to `escaped_ray_queue` and pay their film
-//! weight directly) -> `shade_and_sample_diffuse` does NEE (enqueues
-//! `shadow_queue`) + BSDF sampling (enqueues `ray_queue_b` to continue) ->
-//! `intersect_shadow` resolves shadow rays straight to `film_add_sample` ->
+//! `ray_queue_a` -> `intersect_closest` routes hits into one of three
+//! per-material eval queues by `material_tag` (misses go to
+//! `escaped_ray_queue` and pay their film weight directly) ->
+//! `shade_and_sample_{diffuse,conductor,dielectric}` each evaluate their
+//! BxDF and enqueue `ray_queue_b` to continue; only diffuse (non-specular)
+//! also does NEE (enqueues `shadow_queue` — a delta BSDF's `f` is zero
+//! everywhere NEE could sample, so conductor/dielectric skip it entirely,
+//! same as pbrt's `EffectivelySmooth` NEE skip) -> `intersect_shadow`
+//! resolves shadow rays straight to `film_add_sample` ->
 //! `accumulate_and_compact` zeroes queue counters between bounces.
-//!
-//! Host-side orchestration (bind groups, the per-bounce dispatch loop) isn't
-//! wired up yet in wavefront.rs.
 
 struct Ray {
     origin: vec3<f32>,
@@ -82,13 +83,17 @@ struct EscapedRayWorkItem {
 }
 
 // Per-primitive metadata, indexed by a ray query hit's `instance_custom_data`.
-// Mirrors `gpu_accel::GpuPrimitive`. v0: sphere params + diffuse-only material.
+// Mirrors `gpu_accel::GpuPrimitive`. `reflectance` (diffuse), `eta`/`k`
+// (conductor) — unused fields per material are zeroed, never read.
+// `eta` also carries dielectric's scalar IOR via its `constant_value`.
 struct GpuPrimitive {
     center: vec3<f32>,
     radius: f32,
     material_tag: u32,
+    _pad0: array<u32, 3>,
     reflectance: GpuSpectrum,
-    _pad: array<u32, 3>,
+    eta: GpuSpectrum,
+    k: GpuSpectrum,
 }
 
 // Mirrors `gpu_accel::GpuLight`. v0: `PointLight` is the only variant, so
@@ -100,6 +105,8 @@ struct GpuLight {
 }
 
 const MATERIAL_TAG_DIFFUSE: u32 = 0u;
+const MATERIAL_TAG_CONDUCTOR: u32 = 1u;
+const MATERIAL_TAG_DIELECTRIC: u32 = 2u;
 
 @group(0) @binding(0) var<uniform> wave_config: WaveConfig;
 @group(0) @binding(1) var<storage, read_write> path_states: array<PathState>;
@@ -112,15 +119,21 @@ const MATERIAL_TAG_DIFFUSE: u32 = 0u;
 @group(0) @binding(6) var<storage, read_write> diffuse_eval_queue: array<MaterialEvalWorkItem>;
 @group(0) @binding(7) var<storage, read_write> diffuse_eval_queue_count: atomic<u32>;
 
-@group(0) @binding(8) var<storage, read_write> shadow_queue: array<ShadowRayWorkItem>;
-@group(0) @binding(9) var<storage, read_write> shadow_queue_count: atomic<u32>;
+@group(0) @binding(8) var<storage, read_write> conductor_eval_queue: array<MaterialEvalWorkItem>;
+@group(0) @binding(9) var<storage, read_write> conductor_eval_queue_count: atomic<u32>;
 
-@group(0) @binding(10) var<storage, read_write> escaped_ray_queue: array<EscapedRayWorkItem>;
-@group(0) @binding(11) var<storage, read_write> escaped_ray_queue_count: atomic<u32>;
+@group(0) @binding(10) var<storage, read_write> dielectric_eval_queue: array<MaterialEvalWorkItem>;
+@group(0) @binding(11) var<storage, read_write> dielectric_eval_queue_count: atomic<u32>;
+
+@group(0) @binding(12) var<storage, read_write> shadow_queue: array<ShadowRayWorkItem>;
+@group(0) @binding(13) var<storage, read_write> shadow_queue_count: atomic<u32>;
+
+@group(0) @binding(14) var<storage, read_write> escaped_ray_queue: array<EscapedRayWorkItem>;
+@group(0) @binding(15) var<storage, read_write> escaped_ray_queue_count: atomic<u32>;
 
 // Requires `Features::SHADER_FLOAT32_ATOMIC`. Flat `FILM_CHANNELS` atomic
 // lanes per pixel (r, g, b, weight) — WGSL has no atomic vector type.
-@group(0) @binding(12) var<storage, read_write> film: array<atomic<f32>>;
+@group(0) @binding(16) var<storage, read_write> film: array<atomic<f32>>;
 
 const FILM_CHANNELS: u32 = 4u;
 
@@ -140,17 +153,17 @@ fn film_add_sample(pixel: vec2<u32>, rgb: vec3<f32>, weight: f32) {
 }
 
 // One Blas (single-AABB sphere) per primitive, instanced into this Tlas.
-@group(0) @binding(13) var scene_tlas: acceleration_structure;
-@group(0) @binding(14) var<storage, read> primitives: array<GpuPrimitive>;
-// binding 15: spectrum_samples — declared in spectrum.wgsl.
-@group(0) @binding(16) var<storage, read> lights: array<GpuLight>;
+@group(0) @binding(17) var scene_tlas: acceleration_structure;
+@group(0) @binding(18) var<storage, read> primitives: array<GpuPrimitive>;
+// binding 19: spectrum_samples — declared in spectrum.wgsl.
+@group(0) @binding(20) var<storage, read> lights: array<GpuLight>;
 
 // Mirrors `gpu_accel::GpuCameraUniform`.
 struct CameraUniform {
     camera_from_raster: mat4x4<f32>,
     render_from_camera: mat4x4<f32>,
 }
-@group(0) @binding(17) var<uniform> camera: CameraUniform;
+@group(0) @binding(21) var<uniform> camera: CameraUniform;
 
 // --- Ch 3 — Frame (shading-space basis), ported from geometry.rs's `Frame` ---
 
@@ -206,6 +219,133 @@ fn diffuse_sample_f(reflectance: vec4<f32>, wo: vec3<f32>, u: vec2<f32>) -> Bsdf
     bs.f = reflectance * INV_PI;
     bs.wi = wi;
     bs.pdf = cosine_hemisphere_pdf(abs(wi.z));
+    return bs;
+}
+
+// --- Ch 9 — Conductor/Dielectric BxDFs, ported from bxdf.rs ---
+
+/// Mirrors `fr_dielectric`. Fresnel reflectance at a real-IOR interface.
+fn fr_dielectric(cos_theta_i_in: f32, eta_in: f32) -> f32 {
+    var cos_theta_i = clamp(cos_theta_i_in, -1.0, 1.0);
+    var eta = eta_in;
+    if (cos_theta_i < 0.0) {
+        eta = 1.0 / eta;
+        cos_theta_i = -cos_theta_i;
+    }
+    let sin2_theta_i = 1.0 - cos_theta_i * cos_theta_i;
+    let sin2_theta_t = sin2_theta_i / (eta * eta);
+    if (sin2_theta_t >= 1.0) {
+        return 1.0;
+    }
+    let cos_theta_t = sqrt(max(0.0, 1.0 - sin2_theta_t));
+    let r_parl = (eta * cos_theta_i - cos_theta_t) / (eta * cos_theta_i + cos_theta_t);
+    let r_perp = (cos_theta_i - eta * cos_theta_t) / (cos_theta_i + eta * cos_theta_t);
+    return (r_parl * r_parl + r_perp * r_perp) / 2.0;
+}
+
+/// Mirrors `refract`. `false` on total internal reflection (`etap`/`wt` are
+/// meaningless then) — WGSL has no `Option`.
+fn refract(wi: vec3<f32>, n_in: vec3<f32>, eta_in: f32, etap: ptr<function, f32>, wt: ptr<function, vec3<f32>>) -> bool {
+    var n = n_in;
+    var eta = eta_in;
+    var cos_theta_i = dot(n, wi);
+    if (cos_theta_i < 0.0) {
+        eta = 1.0 / eta;
+        cos_theta_i = -cos_theta_i;
+        n = -n;
+    }
+    let sin2_theta_i = max(0.0, 1.0 - cos_theta_i * cos_theta_i);
+    let sin2_theta_t = sin2_theta_i / (eta * eta);
+    if (sin2_theta_t >= 1.0) {
+        return false;
+    }
+    let cos_theta_t = sqrt(1.0 - sin2_theta_t);
+    *wt = -wi / eta + (cos_theta_i / eta - cos_theta_t) * n;
+    *etap = eta;
+    return true;
+}
+
+/// Minimal complex arithmetic for `fr_complex1` — mirrors bxdf.rs's `Cplx`
+/// tuple helpers, WGSL has no built-in complex type.
+fn cx_mul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+fn cx_div(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+    let denom = b.x * b.x + b.y * b.y;
+    return vec2<f32>((a.x * b.x + a.y * b.y) / denom, (a.y * b.x - a.x * b.y) / denom);
+}
+fn cx_sqrt(a: vec2<f32>) -> vec2<f32> {
+    let r = length(a);
+    let re = sqrt(max(0.0, (r + a.x) * 0.5));
+    let im = sqrt(max(0.0, (r - a.x) * 0.5));
+    return vec2<f32>(re, select(im, -im, a.y < 0.0));
+}
+
+/// Mirrors `fr_complex1`. Fresnel reflectance at a conductor interface with
+/// complex IOR `eta - i*k`.
+fn fr_complex1(cos_theta_i_in: f32, eta: f32, k: f32) -> f32 {
+    let cos_theta_i = clamp(cos_theta_i_in, 0.0, 1.0);
+    let sin2_theta_i = 1.0 - cos_theta_i * cos_theta_i;
+    let eta_c = vec2<f32>(eta, k);
+    let sin2_theta_t = cx_div(vec2<f32>(sin2_theta_i, 0.0), cx_mul(eta_c, eta_c));
+    let cos_theta_t = cx_sqrt(vec2<f32>(1.0, 0.0) - sin2_theta_t);
+
+    let cos_i_c = vec2<f32>(cos_theta_i, 0.0);
+    let r_parl = cx_div(cx_mul(eta_c, cos_i_c) - cos_theta_t, cx_mul(eta_c, cos_i_c) + cos_theta_t);
+    let r_perp = cx_div(cos_i_c - cx_mul(eta_c, cos_theta_t), cos_i_c + cx_mul(eta_c, cos_theta_t));
+    return (dot(r_parl, r_parl) + dot(r_perp, r_perp)) * 0.5;
+}
+
+fn fr_complex(cos_theta_i: f32, eta: vec4<f32>, k: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(
+        fr_complex1(cos_theta_i, eta.x, k.x),
+        fr_complex1(cos_theta_i, eta.y, k.y),
+        fr_complex1(cos_theta_i, eta.z, k.z),
+        fr_complex1(cos_theta_i, eta.w, k.w),
+    );
+}
+
+/// Mirrors `ConductorBxDF::sample_f`. Perfectly smooth: always reflects, tint
+/// comes from `fr_complex`'s wavelength dependence.
+fn conductor_sample_f(eta: vec4<f32>, k: vec4<f32>, wo: vec3<f32>) -> BsdfSample {
+    let wi = vec3<f32>(-wo.x, -wo.y, wo.z);
+    var bs: BsdfSample;
+    bs.f = fr_complex(abs(wi.z), eta, k) / abs(wi.z);
+    bs.wi = wi;
+    bs.pdf = 1.0;
+    return bs;
+}
+
+/// Mirrors `DielectricBxDF::sample_f`. Stochastically reflects or transmits,
+/// weighted by `fr_dielectric`; `ok` is false only if `uc` picked
+/// transmission but the ray was past the critical angle (total internal
+/// reflection) — the caller should treat that as "no sample", same as a
+/// `None` return in Rust.
+fn dielectric_sample_f(eta: f32, wo: vec3<f32>, uc: f32, ok: ptr<function, bool>) -> BsdfSample {
+    var bs: BsdfSample;
+    *ok = true;
+
+    let r = fr_dielectric(wo.z, eta);
+    let t = 1.0 - r;
+    if (uc < r / (r + t)) {
+        let wi = vec3<f32>(-wo.x, -wo.y, wo.z);
+        bs.f = vec4<f32>(r / abs(wi.z), r / abs(wi.z), r / abs(wi.z), r / abs(wi.z));
+        bs.wi = wi;
+        bs.pdf = r / (r + t);
+    } else {
+        var wi: vec3<f32>;
+        var etap: f32;
+        if (!refract(wo, vec3<f32>(0.0, 0.0, 1.0), eta, &etap, &wi)) {
+            *ok = false;
+            return bs;
+        }
+        // Radiance-transport mode: scale by 1/etap^2 for the non-symmetric
+        // solid-angle compression across the boundary (see bxdf.rs).
+        let ft = (t / abs(wi.z)) / (etap * etap);
+        bs.f = vec4<f32>(ft, ft, ft, ft);
+        bs.wi = wi;
+        bs.pdf = t / (r + t);
+    }
     return bs;
 }
 
@@ -383,9 +523,16 @@ fn intersect_closest(@builtin(global_invocation_id) gid: vec3<u32>) {
     item.n = n_hit;
     item.ns = n_hit;
 
-    // v0: only MATERIAL_TAG_DIFFUSE exists.
-    let item_index = atomicAdd(&diffuse_eval_queue_count, 1u);
-    diffuse_eval_queue[item_index] = item;
+    if (prim.material_tag == MATERIAL_TAG_CONDUCTOR) {
+        let item_index = atomicAdd(&conductor_eval_queue_count, 1u);
+        conductor_eval_queue[item_index] = item;
+    } else if (prim.material_tag == MATERIAL_TAG_DIELECTRIC) {
+        let item_index = atomicAdd(&dielectric_eval_queue_count, 1u);
+        dielectric_eval_queue[item_index] = item;
+    } else {
+        let item_index = atomicAdd(&diffuse_eval_queue_count, 1u);
+        diffuse_eval_queue[item_index] = item;
+    }
 }
 
 // One entry point per material type (currently just diffuse, since WGSL has
@@ -466,6 +613,128 @@ fn shade_and_sample_diffuse(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
+    // This was the last bounce the wave's `max_depth` budget allows (mirrors
+    // the CPU integrator's loop, which does this bounce's NEE/sampling but
+    // never traces the resulting ray) — pay the sample's weight now, since
+    // nothing will ever dequeue this continuation to do it later.
+    if (path.depth >= wave_config.max_depth) {
+        film_add_sample(path.pixel, vec3<f32>(0.0, 0.0, 0.0), 1.0);
+        return;
+    }
+
+    path.ray = Ray(offset_ray_origin(item.p, item.ns, wi_render), RAY_T_MAX_INFINITY, wi_render, 0.0);
+    path_states[slot] = path;
+    let ray_index = atomicAdd(&ray_queue_b_count, 1u);
+    ray_queue_b[ray_index] = slot;
+}
+
+// Evaluates `ConductorBxDF`: always reflects (a delta distribution), so
+// there's no NEE here — a specular BSDF's `f` is zero at any light-sampled
+// direction, same reasoning as `DielectricBxDF` below.
+@compute @workgroup_size(64, 1, 1)
+fn shade_and_sample_conductor(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let index = gid.x;
+    if (index >= atomicLoad(&conductor_eval_queue_count)) {
+        return;
+    }
+    let item = conductor_eval_queue[index];
+    let slot = item.slot;
+    var path = path_states[slot];
+
+    if (path.depth >= wave_config.max_depth) {
+        film_add_sample(path.pixel, vec3<f32>(0.0, 0.0, 0.0), 1.0);
+        return;
+    }
+    path.depth = path.depth + 1u;
+
+    let prim = primitives[item.primitive_index];
+    let eta = spectrum_sample4(prim.eta, path.lambda);
+    let k = spectrum_sample4(prim.k, path.lambda);
+
+    let frame = frame_from_z(item.ns);
+    let wo = frame_to_local(frame, -path.ray.direction);
+    let bs = conductor_sample_f(eta, k, wo);
+
+    let wi_render = frame_from_local(frame, bs.wi);
+    let cos_theta = abs(dot(wi_render, item.ns));
+    path.beta = path.beta * bs.f * (cos_theta / bs.pdf);
+
+    if (!any(path.beta > vec4<f32>(0.0, 0.0, 0.0, 0.0))) {
+        film_add_sample(path.pixel, vec3<f32>(0.0, 0.0, 0.0), 1.0);
+        return;
+    }
+
+    // This was the last bounce the wave's `max_depth` budget allows (mirrors
+    // the CPU integrator's loop, which does this bounce's NEE/sampling but
+    // never traces the resulting ray) — pay the sample's weight now, since
+    // nothing will ever dequeue this continuation to do it later.
+    if (path.depth >= wave_config.max_depth) {
+        film_add_sample(path.pixel, vec3<f32>(0.0, 0.0, 0.0), 1.0);
+        return;
+    }
+
+    path.ray = Ray(offset_ray_origin(item.p, item.ns, wi_render), RAY_T_MAX_INFINITY, wi_render, 0.0);
+    path_states[slot] = path;
+    let ray_index = atomicAdd(&ray_queue_b_count, 1u);
+    ray_queue_b[ray_index] = slot;
+}
+
+// Evaluates `DielectricBxDF`: stochastically reflects or transmits (still a
+// delta distribution either way), no NEE for the same reason as conductor.
+@compute @workgroup_size(64, 1, 1)
+fn shade_and_sample_dielectric(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let index = gid.x;
+    if (index >= atomicLoad(&dielectric_eval_queue_count)) {
+        return;
+    }
+    let item = dielectric_eval_queue[index];
+    let slot = item.slot;
+    var path = path_states[slot];
+
+    if (path.depth >= wave_config.max_depth) {
+        film_add_sample(path.pixel, vec3<f32>(0.0, 0.0, 0.0), 1.0);
+        return;
+    }
+    path.depth = path.depth + 1u;
+
+    var rng: Pcg32;
+    rng.state = path.rng_state;
+    rng.increment = path.rng_increment;
+
+    let prim = primitives[item.primitive_index];
+    let eta = prim.eta.constant_value;
+
+    let frame = frame_from_z(item.ns);
+    let wo = frame_to_local(frame, -path.ray.direction);
+    let uc = pcg32_uniform_f32(&rng);
+    path.rng_state = rng.state;
+    path.rng_increment = rng.increment;
+
+    var ok = false;
+    let bs = dielectric_sample_f(eta, wo, uc, &ok);
+    if (!ok) {
+        film_add_sample(path.pixel, vec3<f32>(0.0, 0.0, 0.0), 1.0);
+        return;
+    }
+
+    let wi_render = frame_from_local(frame, bs.wi);
+    let cos_theta = abs(dot(wi_render, item.ns));
+    path.beta = path.beta * bs.f * (cos_theta / bs.pdf);
+
+    if (!any(path.beta > vec4<f32>(0.0, 0.0, 0.0, 0.0))) {
+        film_add_sample(path.pixel, vec3<f32>(0.0, 0.0, 0.0), 1.0);
+        return;
+    }
+
+    // This was the last bounce the wave's `max_depth` budget allows (mirrors
+    // the CPU integrator's loop, which does this bounce's NEE/sampling but
+    // never traces the resulting ray) — pay the sample's weight now, since
+    // nothing will ever dequeue this continuation to do it later.
+    if (path.depth >= wave_config.max_depth) {
+        film_add_sample(path.pixel, vec3<f32>(0.0, 0.0, 0.0), 1.0);
+        return;
+    }
+
     path.ray = Ray(offset_ray_origin(item.p, item.ns, wi_render), RAY_T_MAX_INFINITY, wi_render, 0.0);
     path_states[slot] = path;
     let ray_index = atomicAdd(&ray_queue_b_count, 1u);
@@ -522,11 +791,11 @@ fn intersect_shadow(@builtin(global_invocation_id) gid: vec3<u32>) {
 // Zeroes the counters this bounce fully drained, readying them for the next
 // bounce/wave. Single-invocation kernel — nothing here to parallelize over.
 //
-// Deliberately does NOT reset `ray_queue_b_count`: it's the count
-// `shade_and_sample_diffuse` just wrote this bounce, which next bounce's
-// `intersect_closest` still needs to read (ping-pong bind groups swap it to
-// "ray_queue_a" next bounce). Zeroing it here would drop every continuation
-// ray before anything consumes them.
+// Deliberately does NOT reset `ray_queue_b_count`: it's the count a shade
+// kernel just wrote this bounce, which next bounce's `intersect_closest`
+// still needs to read (ping-pong bind groups swap it to "ray_queue_a" next
+// bounce). Zeroing it here would drop every continuation ray before anything
+// consumes them.
 @compute @workgroup_size(1, 1, 1)
 fn accumulate_and_compact(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x != 0u) {
@@ -534,6 +803,8 @@ fn accumulate_and_compact(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     atomicStore(&ray_queue_a_count, 0u);
     atomicStore(&diffuse_eval_queue_count, 0u);
+    atomicStore(&conductor_eval_queue_count, 0u);
+    atomicStore(&dielectric_eval_queue_count, 0u);
     atomicStore(&shadow_queue_count, 0u);
     atomicStore(&escaped_ray_queue_count, 0u);
 }
