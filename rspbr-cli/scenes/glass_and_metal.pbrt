@@ -1,0 +1,48 @@
+# Example .pbrt scene for rspbr-cli --scene, exercising every directive
+# rspbr_core::pbrt_parser currently supports. Try:
+#   cargo run -p rspbr-cli -- --scene rspbr-cli/scenes/glass_and_metal.pbrt --gpu
+
+Film "rgb" "integer xresolution" [1920] "integer yresolution" [1080]
+LookAt 0 0 -8   0 0 1   0 1 0
+Camera "perspective" "float fov" [60]
+
+# Sampler/Integrator/Accelerator/PixelFilter are parsed and ignored — this
+# renderer's sampler/integrator/accelerator are fixed, not configurable per
+# scene file yet.
+Sampler "independent" "integer pixelsamples" [16]
+Integrator "path" "integer maxdepth" [5]
+
+WorldBegin
+
+LightSource "point" "point3 from" [4 5 -3] "float scale" [120]
+LightSource "point" "point3 from" [-5 3 2] "float scale" [30]
+
+AttributeBegin
+    Translate 0 -1001 0
+    Material "diffuse" "float reflectance" [0.5]
+    Shape "sphere" "float radius" [1000]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.6 0 0
+    Material "diffuse" "rgb reflectance" [0.7 0.1 0.08]
+    Shape "sphere" "float radius" [1.0]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.2 0 -0.7
+    Material "diffuse" "rgb reflectance" [0.1 0.6 0.15]
+    Shape "sphere" "float radius" [1.0]
+AttributeEnd
+
+AttributeBegin
+    Translate 0 -0.5 1.6
+    Material "conductor" "rgb eta" [1.0 0.7 0.3] "rgb k" [2.0 2.8 3.4]
+    Shape "sphere" "float radius" [0.5]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.0 -0.6 2.2
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.4]
+AttributeEnd

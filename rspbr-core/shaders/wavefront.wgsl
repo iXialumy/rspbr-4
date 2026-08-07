@@ -135,7 +135,7 @@ const MATERIAL_TAG_DIELECTRIC: u32 = 2u;
 // lanes per pixel (r, g, b, weight) — WGSL has no atomic vector type.
 @group(0) @binding(16) var<storage, read_write> film: array<atomic<f32>>;
 
-const FILM_CHANNELS: u32 = 4u;
+const FILM_CHANNELS: u32 = 4u; 
 
 fn film_pixel_index(pixel: vec2<u32>) -> u32 {
     return (pixel.y * wave_config.image_width + pixel.x) * FILM_CHANNELS;

@@ -171,6 +171,7 @@ impl SampledWavelengths {
 /// RGB-to-spectrum types (`RGBAlbedoSpectrum` et al.) depend on a large
 /// precomputed Jakob–Hanika coefficient table this repo doesn't have;
 /// deferred as a genuinely separate, data-dependent subsystem.
+#[derive(Clone)]
 pub enum Spectrum {
     Constant(ConstantSpectrum),
     PiecewiseLinear(PiecewiseLinearSpectrum),
@@ -208,6 +209,7 @@ impl Spectrum {
 }
 
 /// §4.5.2 — the same value at every wavelength.
+#[derive(Clone, Copy)]
 pub struct ConstantSpectrum {
     pub c: f32,
 }
@@ -242,6 +244,7 @@ impl ConstantSpectrum {
 /// interpolation algorithm itself is the real pbrt one; only the input data
 /// is a placeholder, same as `ConstantSpectrum` before it and `DiffuseMaterial`
 /// before that.
+#[derive(Clone)]
 pub struct PiecewiseLinearSpectrum {
     /// Strictly increasing.
     lambdas: Vec<f32>,

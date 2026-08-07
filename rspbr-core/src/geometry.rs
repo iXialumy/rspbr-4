@@ -244,6 +244,27 @@ impl Transform {
         Self::new(Mat4::from_scale(s.0))
     }
 
+    /// `angle` in degrees, about `axis` (need not be normalized).
+    pub fn rotate(angle: f32, axis: Vector3) -> Self {
+        Self::new(Mat4::from_axis_angle(axis.0.normalize(), angle.to_radians()))
+    }
+
+    /// pbrt's `LookAt(pos, look, up)`: the camera-to-world transform for a
+    /// camera at `eye` looking toward `look`, with `up` (need not be exactly
+    /// perpendicular to the view direction) resolving the roll around it.
+    /// Columns are the resulting right/up/forward basis plus `eye`.
+    pub fn look_at(eye: Point3, look: Point3, up: Vector3) -> Self {
+        let dir = (look - eye).normalize();
+        let right = up.normalize().0.cross(dir.0).normalize();
+        let new_up = dir.0.cross(right);
+        Self::new(Mat4::from_cols(
+            Vec4::new(right.x, right.y, right.z, 0.0),
+            Vec4::new(new_up.x, new_up.y, new_up.z, 0.0),
+            Vec4::new(dir.0.x, dir.0.y, dir.0.z, 0.0),
+            Vec4::new(eye.0.x, eye.0.y, eye.0.z, 1.0),
+        ))
+    }
+
     /// pbrt's `Perspective(fov, n, f)`: projects camera space onto the screen
     /// plane, mapping z=n to 0 and z=f to 1 (before the perspective divide baked
     /// into `apply_point`'s use of `Mat4::transform_point3`), and scaling x/y by
@@ -411,6 +432,27 @@ mod tests {
         let transformed = t.apply_bounds(b);
         assert!(transformed.max.0.x > b.max.0.x + 1e-3);
         assert!(transformed.max.0.y > b.max.0.y + 1e-3);
+    }
+
+    #[test]
+    fn rotate_90_about_y_maps_plus_z_to_plus_x() {
+        let r = Transform::rotate(90.0, Vector3::new(0.0, 1.0, 0.0));
+        assert_vector_approx_eq(r.apply_vector(Vector3::new(0.0, 0.0, 1.0)), Vector3::new(1.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn look_at_maps_eye_to_itself_and_looks_toward_look() {
+        let eye = Point3::new(0.0, 0.0, -5.0);
+        let look = Point3::new(0.0, 0.0, 0.0);
+        let camera_to_world = Transform::look_at(eye, look, Vector3::new(0.0, 1.0, 0.0));
+
+        // The camera origin maps to `eye`, and +z in camera space (pbrt's
+        // forward axis) maps to the normalized eye->look direction.
+        assert_point_approx_eq(camera_to_world.apply_point(Point3::ZERO), eye);
+        assert_vector_approx_eq(
+            camera_to_world.apply_vector(Vector3::new(0.0, 0.0, 1.0)),
+            Vector3::new(0.0, 0.0, 1.0),
+        );
     }
 
     #[test]

@@ -1,0 +1,821 @@
+# "Ray Tracing in a Weekend" (Shirley) final-scene homage: a huge ground
+# sphere, three hero spheres (glass/diffuse/metal), and a field of small
+# spheres in random materials scattered around them. Small-sphere materials
+# and offsets are deterministically pseudo-random (seeded), not truly random —
+# pbrt's file format has no RNG of its own, and a reproducible scene file is
+# more useful for testing anyway. Try:
+#   cargo run -p rspbr-cli -- --scene rspbr-cli/scenes/raytracing_weekend.pbrt --gpu
+
+Film "rgb" "integer xresolution" [1920] "integer yresolution" [1080]
+LookAt 13 2 3   0 0 0   0 1 0
+Camera "perspective" "float fov" [20]
+
+Sampler "independent" "integer pixelsamples" [32]
+Integrator "path" "integer maxdepth" [8]
+
+WorldBegin
+
+LightSource "point" "point3 from" [10 15 8] "float scale" [400]
+LightSource "point" "point3 from" [-8 10 -6] "float scale" [150]
+
+# Ground plane (radius 1000 sphere, same trick as the hardcoded CLI scene).
+AttributeBegin
+    Translate 0 -1000 0
+    Material "diffuse" "float reflectance" [0.5]
+    Shape "sphere" "float radius" [1000]
+AttributeEnd
+
+# The three hero spheres.
+AttributeBegin
+    Translate 0 1 0
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [1.0]
+AttributeEnd
+
+AttributeBegin
+    Translate -4 1 0
+    Material "diffuse" "rgb reflectance" [0.4 0.2 0.1]
+    Shape "sphere" "float radius" [1.0]
+AttributeEnd
+
+AttributeBegin
+    Translate 4 1 0
+    Material "conductor" "rgb eta" [0.2 0.24 0.29] "rgb k" [3.0 2.6 2.2]
+    Shape "sphere" "float radius" [1.0]
+AttributeEnd
+
+# The scattered field of small spheres.
+AttributeBegin
+    Translate -5.425 0.2 -5.977
+    Material "diffuse" "rgb reflectance" [0.164 0.604 0.037]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -5.973 0.2 -4.803
+    Material "diffuse" "rgb reflectance" [0.005 0.354 0.130]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -5.272 0.2 -3.994
+    Material "conductor" "rgb eta" [0.173 0.199 0.213] "rgb k" [3.274 3.005 2.867]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -5.139 0.2 -2.697
+    Material "diffuse" "rgb reflectance" [0.082 0.487 0.391]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -5.124 0.2 -1.659
+    Material "diffuse" "rgb reflectance" [0.513 0.498 0.032]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -5.795 0.2 -0.740
+    Material "diffuse" "rgb reflectance" [0.024 0.177 0.135]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -5.811 0.2 0.240
+    Material "conductor" "rgb eta" [0.176 0.179 0.212] "rgb k" [3.236 3.207 2.878]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -5.344 0.2 1.147
+    Material "diffuse" "rgb reflectance" [0.633 0.381 0.654]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -5.794 0.2 2.029
+    Material "diffuse" "rgb reflectance" [0.056 0.826 0.206]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -5.644 0.2 3.823
+    Material "diffuse" "rgb reflectance" [0.065 0.147 0.525]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -5.641 0.2 4.197
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -5.541 0.2 5.082
+    Material "diffuse" "rgb reflectance" [0.069 0.334 0.024]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -4.103 0.2 -5.524
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -4.225 0.2 -4.990
+    Material "diffuse" "rgb reflectance" [0.366 0.171 0.048]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -4.592 0.2 -3.142
+    Material "conductor" "rgb eta" [0.205 0.187 0.212] "rgb k" [2.948 3.125 2.884]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -4.179 0.2 -2.217
+    Material "diffuse" "rgb reflectance" [0.389 0.117 0.420]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -4.523 0.2 -1.999
+    Material "diffuse" "rgb reflectance" [0.018 0.731 0.018]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -4.938 0.2 1.685
+    Material "diffuse" "rgb reflectance" [0.061 0.146 0.369]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -4.809 0.2 2.485
+    Material "diffuse" "rgb reflectance" [0.063 0.647 0.227]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -4.891 0.2 3.202
+    Material "diffuse" "rgb reflectance" [0.135 0.016 0.144]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -4.185 0.2 4.774
+    Material "diffuse" "rgb reflectance" [0.159 0.028 0.534]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -4.575 0.2 5.706
+    Material "conductor" "rgb eta" [0.211 0.218 0.193] "rgb k" [2.893 2.823 3.073]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -3.619 0.2 -5.580
+    Material "diffuse" "rgb reflectance" [0.663 0.040 0.292]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -3.776 0.2 -4.829
+    Material "diffuse" "rgb reflectance" [0.118 0.231 0.382]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -3.505 0.2 -3.954
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -3.248 0.2 -2.128
+    Material "conductor" "rgb eta" [0.161 0.213 0.189] "rgb k" [3.387 2.875 3.114]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -3.808 0.2 -1.639
+    Material "diffuse" "rgb reflectance" [0.373 0.208 0.192]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -3.128 0.2 2.521
+    Material "diffuse" "rgb reflectance" [0.043 0.294 0.134]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -3.135 0.2 3.072
+    Material "diffuse" "rgb reflectance" [0.402 0.028 0.219]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -3.465 0.2 4.557
+    Material "diffuse" "rgb reflectance" [0.305 0.191 0.171]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -3.644 0.2 5.605
+    Material "diffuse" "rgb reflectance" [0.238 0.033 0.995]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.934 0.2 -5.808
+    Material "diffuse" "rgb reflectance" [0.822 0.325 0.132]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.367 0.2 -4.449
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.411 0.2 -3.993
+    Material "conductor" "rgb eta" [0.203 0.175 0.155] "rgb k" [2.975 3.248 3.454]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.879 0.2 -2.896
+    Material "diffuse" "rgb reflectance" [0.151 0.434 0.129]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.762 0.2 -1.560
+    Material "conductor" "rgb eta" [0.162 0.218 0.193] "rgb k" [3.385 2.819 3.068]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.751 0.2 -0.997
+    Material "diffuse" "rgb reflectance" [0.167 0.409 0.004]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.932 0.2 0.795
+    Material "conductor" "rgb eta" [0.184 0.162 0.181] "rgb k" [3.159 3.376 3.187]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.867 0.2 1.115
+    Material "diffuse" "rgb reflectance" [0.716 0.774 0.052]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.907 0.2 2.702
+    Material "conductor" "rgb eta" [0.195 0.178 0.213] "rgb k" [3.055 3.215 2.866]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.163 0.2 3.778
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.270 0.2 4.793
+    Material "diffuse" "rgb reflectance" [0.245 0.747 0.701]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2.760 0.2 5.709
+    Material "diffuse" "rgb reflectance" [0.749 0.182 0.140]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.284 0.2 -5.795
+    Material "diffuse" "rgb reflectance" [0.063 0.836 0.179]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.640 0.2 -4.117
+    Material "diffuse" "rgb reflectance" [0.108 0.173 0.256]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.902 0.2 -3.609
+    Material "diffuse" "rgb reflectance" [0.190 0.197 0.147]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.362 0.2 -2.998
+    Material "conductor" "rgb eta" [0.185 0.171 0.169] "rgb k" [3.154 3.290 3.306]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.396 0.2 -1.672
+    Material "diffuse" "rgb reflectance" [0.219 0.266 0.216]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.722 0.2 -0.632
+    Material "diffuse" "rgb reflectance" [0.038 0.395 0.611]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.446 0.2 0.271
+    Material "diffuse" "rgb reflectance" [0.000 0.249 0.304]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.602 0.2 1.192
+    Material "diffuse" "rgb reflectance" [0.717 0.014 0.326]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.698 0.2 2.737
+    Material "diffuse" "rgb reflectance" [0.151 0.005 0.116]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.235 0.2 3.066
+    Material "diffuse" "rgb reflectance" [0.122 0.344 0.160]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.995 0.2 4.676
+    Material "diffuse" "rgb reflectance" [0.045 0.168 0.026]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -1.776 0.2 5.764
+    Material "diffuse" "rgb reflectance" [0.535 0.588 0.847]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -0.449 0.2 -5.353
+    Material "diffuse" "rgb reflectance" [0.455 0.667 0.123]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -0.777 0.2 -4.426
+    Material "diffuse" "rgb reflectance" [0.327 0.021 0.078]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -0.712 0.2 -3.514
+    Material "diffuse" "rgb reflectance" [0.160 0.045 0.221]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -0.626 0.2 -2.814
+    Material "diffuse" "rgb reflectance" [0.528 0.596 0.291]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -0.995 0.2 -1.683
+    Material "diffuse" "rgb reflectance" [0.814 0.313 0.329]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -0.697 0.2 1.611
+    Material "diffuse" "rgb reflectance" [0.077 0.079 0.011]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -0.492 0.2 2.024
+    Material "diffuse" "rgb reflectance" [0.063 0.019 0.069]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -0.315 0.2 3.341
+    Material "diffuse" "rgb reflectance" [0.210 0.002 0.539]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -0.685 0.2 4.585
+    Material "diffuse" "rgb reflectance" [0.492 0.189 0.003]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate -0.886 0.2 5.603
+    Material "diffuse" "rgb reflectance" [0.152 0.129 0.454]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 0.103 0.2 -5.263
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 0.097 0.2 -4.977
+    Material "diffuse" "rgb reflectance" [0.649 0.284 0.052]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 0.565 0.2 -3.908
+    Material "diffuse" "rgb reflectance" [0.511 0.119 0.272]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 0.386 0.2 -2.666
+    Material "diffuse" "rgb reflectance" [0.290 0.087 0.611]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 0.746 0.2 -1.363
+    Material "diffuse" "rgb reflectance" [0.708 0.218 0.260]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 0.748 0.2 1.078
+    Material "conductor" "rgb eta" [0.207 0.190 0.179] "rgb k" [2.933 3.099 3.208]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 0.341 0.2 2.026
+    Material "conductor" "rgb eta" [0.211 0.209 0.165] "rgb k" [2.886 2.909 3.348]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 0.306 0.2 3.792
+    Material "diffuse" "rgb reflectance" [0.003 0.081 0.352]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 0.682 0.2 4.622
+    Material "diffuse" "rgb reflectance" [0.389 0.021 0.212]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 0.523 0.2 5.426
+    Material "diffuse" "rgb reflectance" [0.317 0.232 0.068]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.109 0.2 -5.827
+    Material "diffuse" "rgb reflectance" [0.408 0.040 0.351]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.879 0.2 -4.528
+    Material "diffuse" "rgb reflectance" [0.020 0.041 0.008]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.247 0.2 -3.123
+    Material "diffuse" "rgb reflectance" [0.088 0.426 0.501]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.422 0.2 -2.604
+    Material "diffuse" "rgb reflectance" [0.048 0.393 0.030]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.567 0.2 -1.952
+    Material "diffuse" "rgb reflectance" [0.171 0.118 0.463]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.712 0.2 -0.797
+    Material "diffuse" "rgb reflectance" [0.199 0.852 0.190]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.549 0.2 0.666
+    Material "conductor" "rgb eta" [0.209 0.209 0.175] "rgb k" [2.906 2.908 3.245]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.141 0.2 1.156
+    Material "diffuse" "rgb reflectance" [0.001 0.173 0.164]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.633 0.2 2.409
+    Material "diffuse" "rgb reflectance" [0.728 0.413 0.397]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.490 0.2 3.583
+    Material "conductor" "rgb eta" [0.163 0.220 0.213] "rgb k" [3.370 2.804 2.874]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.277 0.2 4.674
+    Material "diffuse" "rgb reflectance" [0.036 0.482 0.472]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.444 0.2 5.072
+    Material "diffuse" "rgb reflectance" [0.139 0.023 0.804]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.518 0.2 -5.144
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.605 0.2 -4.757
+    Material "diffuse" "rgb reflectance" [0.356 0.597 0.106]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.571 0.2 -3.557
+    Material "diffuse" "rgb reflectance" [0.116 0.575 0.229]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.259 0.2 -2.149
+    Material "conductor" "rgb eta" [0.184 0.191 0.201] "rgb k" [3.163 3.091 2.986]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.291 0.2 -1.127
+    Material "diffuse" "rgb reflectance" [0.508 0.357 0.078]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.326 0.2 -0.319
+    Material "diffuse" "rgb reflectance" [0.155 0.509 0.306]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.109 0.2 0.876
+    Material "diffuse" "rgb reflectance" [0.038 0.304 0.092]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.822 0.2 1.415
+    Material "diffuse" "rgb reflectance" [0.415 0.365 0.228]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.882 0.2 2.219
+    Material "diffuse" "rgb reflectance" [0.354 0.447 0.239]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.711 0.2 3.373
+    Material "conductor" "rgb eta" [0.187 0.163 0.204] "rgb k" [3.131 3.365 2.962]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.269 0.2 4.528
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 2.441 0.2 5.134
+    Material "diffuse" "rgb reflectance" [0.190 0.247 0.061]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 3.628 0.2 -5.485
+    Material "diffuse" "rgb reflectance" [0.034 0.525 0.313]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 3.597 0.2 -4.261
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 3.446 0.2 -3.967
+    Material "diffuse" "rgb reflectance" [0.513 0.385 0.240]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 3.650 0.2 -2.631
+    Material "diffuse" "rgb reflectance" [0.072 0.328 0.450]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 3.683 0.2 1.785
+    Material "diffuse" "rgb reflectance" [0.043 0.919 0.324]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 3.089 0.2 2.570
+    Material "conductor" "rgb eta" [0.192 0.173 0.157] "rgb k" [3.083 3.271 3.428]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 3.041 0.2 3.717
+    Material "diffuse" "rgb reflectance" [0.055 0.301 0.135]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 3.071 0.2 4.784
+    Material "diffuse" "rgb reflectance" [0.220 0.066 0.065]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 3.008 0.2 5.724
+    Material "conductor" "rgb eta" [0.174 0.213 0.192] "rgb k" [3.258 2.868 3.081]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 4.311 0.2 -5.471
+    Material "diffuse" "rgb reflectance" [0.106 0.168 0.186]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 4.213 0.2 -4.485
+    Material "diffuse" "rgb reflectance" [0.293 0.644 0.155]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 4.617 0.2 -3.330
+    Material "diffuse" "rgb reflectance" [0.301 0.259 0.485]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 4.317 0.2 -2.427
+    Material "diffuse" "rgb reflectance" [0.489 0.553 0.568]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 4.582 0.2 -1.722
+    Material "diffuse" "rgb reflectance" [0.424 0.027 0.131]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 4.822 0.2 1.747
+    Material "diffuse" "rgb reflectance" [0.397 0.602 0.039]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 4.867 0.2 2.127
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 4.774 0.2 3.652
+    Material "dielectric" "float eta" [1.5]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 4.871 0.2 4.724
+    Material "diffuse" "rgb reflectance" [0.011 0.244 0.452]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 4.526 0.2 5.740
+    Material "conductor" "rgb eta" [0.217 0.207 0.223] "rgb k" [2.831 2.925 2.769]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 5.796 0.2 -5.495
+    Material "conductor" "rgb eta" [0.208 0.220 0.163] "rgb k" [2.916 2.797 3.368]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 5.818 0.2 -4.728
+    Material "diffuse" "rgb reflectance" [0.132 0.150 0.086]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 5.122 0.2 -3.592
+    Material "diffuse" "rgb reflectance" [0.703 0.311 0.064]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 5.089 0.2 -2.560
+    Material "diffuse" "rgb reflectance" [0.031 0.164 0.813]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 5.089 0.2 -1.383
+    Material "diffuse" "rgb reflectance" [0.351 0.076 0.104]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 5.409 0.2 -0.404
+    Material "diffuse" "rgb reflectance" [0.013 0.192 0.071]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 5.186 0.2 1.194
+    Material "conductor" "rgb eta" [0.200 0.214 0.157] "rgb k" [2.996 2.861 3.425]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 5.003 0.2 2.773
+    Material "diffuse" "rgb reflectance" [0.033 0.115 0.000]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 5.711 0.2 3.214
+    Material "diffuse" "rgb reflectance" [0.009 0.390 0.355]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 5.700 0.2 4.462
+    Material "diffuse" "rgb reflectance" [0.476 0.034 0.452]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+
+AttributeBegin
+    Translate 5.412 0.2 5.868
+    Material "diffuse" "rgb reflectance" [0.192 0.336 0.067]
+    Shape "sphere" "float radius" [0.2]
+AttributeEnd
+

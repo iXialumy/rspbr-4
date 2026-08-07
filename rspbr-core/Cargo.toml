@@ -2,7 +2,6 @@
 name = "rspbr-core"
 edition.workspace = true
 version.workspace = true
-license.workspace = true
 description = "GPU wavefront path tracer core library (pbrt-v4-inspired), embeddable host API"
 
 [dependencies]

@@ -416,8 +416,28 @@ Russian roulette, multi-bounce paths, etc.
 
 - [ ] Appendix A — Sampling Algorithms — ✅ Follow (portable both sides, same as Ch 2)
 - [ ] Appendix B — Utilities — ✅ Follow where relevant
-- [ ] Appendix C — Processing the Scene Description — ⛔ Skip for v0 (no scene file
-      format yet; `Scene` is built via host API calls only)
+- [x] Appendix C — Processing the Scene Description — ⚠️ Adapt (resolved 2026-08-07)
+  - Note: `pbrt_parser.rs` — a hand-written tokenizer + directive parser for
+    (a subset of) pbrt's real `.pbrt` file grammar: quoted `"type name"`
+    parameters, bracketed arrays, comments, the full transform-composition
+    directive set (`Translate`/`Scale`/`Rotate`/`Transform`/`ConcatTransform`/
+    `LookAt`/`Identity`), and the `AttributeBegin`/`End`+`TransformBegin`/`End`
+    graphics-state stack — all real pbrt semantics, not narrowed. Only
+    `Camera "perspective"`, `Film "rgb"`, `LightSource "point"`,
+    `Material "diffuse"/"conductor"/"dielectric"`, and `Shape "sphere"` are
+    actually acted on (this renderer's real scope); anything else that would
+    silently change the image if skipped (unsupported shape/material/light/
+    camera types, `AreaLightSource`, `Texture`, named materials, object
+    instancing, `Include`/`Import`) is a hard parse error instead.
+    `Sampler`/`Integrator`/`Accelerator`/`PixelFilter`/`ColorSpace` are parsed
+    and discarded — this renderer's sampler/integrator/accelerator are fixed,
+    so there's nothing for those directives to configure, but silently
+    dropping them (not erroring) lets ordinary pbrt files load unedited.
+    RGB-valued spectral parameters go through a hand-authored
+    `rgb_to_illustrative_spectrum` ramp, not real Jakob–Hanika upsampling —
+    same "illustrative, not measured" precedent as `rspbr-cli`'s hardcoded
+    scene's reflectance curves. `rspbr-cli --scene <path>` uses this instead
+    of the hardcoded demo scene.
 
 ## Open decisions to resolve before implementation
 

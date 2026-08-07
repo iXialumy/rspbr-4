@@ -29,6 +29,14 @@ struct Args {
     /// default — not yet visually verified at real resolutions.
     #[arg(long, default_value_t = false)]
     gpu: bool,
+
+    /// Load a pbrt (.pbrt) scene file instead of the hardcoded demo scene.
+    /// Only a subset of pbrt's format is supported — see
+    /// rspbr_core::pbrt_parser's module doc comment. `--width`/`--height`
+    /// are ignored in this mode; resolution comes from the file's `Film`
+    /// directive (or its default) instead.
+    #[arg(long)]
+    scene: Option<std::path::PathBuf>,
 }
 
 fn diffuse_sphere(radius: f32, center: Vector3, reflectance: Spectrum) -> Primitive {
@@ -180,14 +188,30 @@ fn hardcoded_scene(width: u32, height: u32) -> Scene {
 }
 
 fn main() -> anyhow::Result<()> {
+    use rspbr_core::camera::Camera;
+
     let args = Args::parse();
 
     let renderer = pollster::block_on(Renderer::new())?;
-    let scene = hardcoded_scene(args.width, args.height);
+
+    let (scene, width, height) = match &args.scene {
+        Some(path) => {
+            let scene = rspbr_core::pbrt_parser::parse_scene_file(path)
+                .map_err(|e| anyhow::anyhow!("failed to parse scene file {}: {e}", path.display()))?;
+            let resolution = scene
+                .camera
+                .as_ref()
+                .expect("pbrt_parser always sets a camera, defaulting one in if the file didn't")
+                .get_film()
+                .full_resolution();
+            (scene, resolution.x, resolution.y)
+        }
+        None => (hardcoded_scene(args.width, args.height), args.width, args.height),
+    };
 
     let settings = RenderSettings {
-        width: args.width,
-        height: args.height,
+        width,
+        height,
         samples_per_pixel: args.spp,
         ..Default::default()
     };
@@ -204,7 +228,7 @@ fn main() -> anyhow::Result<()> {
         progress.finish_with_message("render complete");
         film
     } else {
-        let progress = ProgressBar::new((args.width * args.height) as u64);
+        let progress = ProgressBar::new((width * height) as u64);
         progress.set_style(
             ProgressStyle::with_template("{bar:40.cyan/blue} {pos}/{len} pixels ({eta} left)")
                 .unwrap()

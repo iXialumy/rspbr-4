@@ -50,6 +50,7 @@ impl From<&SurfaceInteraction> for MaterialEvalContext {
 /// needs to read a primitive's concrete material data back out to build its
 /// GPU metadata buffer, which `TaggedPointer`'s tagged-union nature supports
 /// and `dyn Trait` doesn't. See that module's doc comment.
+#[derive(Clone)]
 pub enum Material {
     Diffuse(DiffuseMaterial),
     Conductor(ConductorMaterial),
@@ -73,6 +74,7 @@ impl Material {
 /// pbrt's `DiffuseMaterial` holds a `SpectrumTexture reflectance`, sampled per
 /// hit point; v0 has no texture system (module doc comment), so this is
 /// always the same `Spectrum` everywhere on the surface.
+#[derive(Clone)]
 pub struct DiffuseMaterial {
     pub reflectance: Spectrum,
 }
@@ -92,6 +94,7 @@ impl DiffuseMaterial {
 /// pbrt §10.5.4 — Conductor Material, narrowed to `ConductorBxDF`'s smooth-only
 /// scope (no roughness texture). `eta`/`k` are the metal's complex IOR, same
 /// as pbrt's `metal-*-eta`/`metal-*-k` spectra.
+#[derive(Clone)]
 pub struct ConductorMaterial {
     pub eta: Spectrum,
     pub k: Spectrum,
@@ -111,6 +114,7 @@ impl ConductorMaterial {
 /// smooth-only scope. `eta` is a plain `f32`, not a `Spectrum`: v0 has no
 /// dispersive (wavelength-dependent) glass, matching `PerspectiveCamera`'s
 /// non-dispersive lens narrowing.
+#[derive(Clone, Copy)]
 pub struct DielectricMaterial {
     pub eta: f32,
 }

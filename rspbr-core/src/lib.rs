@@ -21,6 +21,7 @@ pub mod bxdf; // Ch 9
 pub mod texture; // Ch 10 (textures)
 pub mod material; // Ch 10 (materials)
 pub mod scene; // scene assembly + GPU buffer layout
+pub mod pbrt_parser; // Appendix C: pbrt scene-file format parser
 pub mod gpu; // wgpu device/context management, pipelines
 pub mod integrator; // Ch 12 / Ch 15: wavefront path integrator orchestration
 pub mod parallel; // Appendix B.6: tile dispatch for the CPU render loop
