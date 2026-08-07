@@ -30,6 +30,29 @@ impl SampledSpectrum {
     pub fn is_black(&self) -> bool {
         self.0 == Vec4::ZERO
     }
+
+    /// Mean of the 4 hero-wavelength components — pbrt's `Average()`, used by
+    /// `PixelSensor::to_sensor_rgb` to collapse a per-wavelength response
+    /// times radiance product into a single Monte Carlo estimate.
+    pub fn average(&self) -> f32 {
+        (self.0.x + self.0.y + self.0.z + self.0.w) * 0.25
+    }
+
+    /// pbrt's `SafeDiv` — component-wise division that returns 0 wherever
+    /// the divisor is 0, instead of propagating NaN/Inf. Needed because
+    /// dividing by `SampledWavelengths::pdf()` is legitimate even after
+    /// `terminate_secondary` has zeroed some of its components.
+    pub fn safe_div(self, rhs: Self) -> Self {
+        fn f(a: f32, b: f32) -> f32 {
+            if b != 0.0 { a / b } else { 0.0 }
+        }
+        Self(Vec4::new(
+            f(self.0.x, rhs.0.x),
+            f(self.0.y, rhs.0.y),
+            f(self.0.z, rhs.0.z),
+            f(self.0.w, rhs.0.w),
+        ))
+    }
 }
 
 impl std::ops::Add for SampledSpectrum {
@@ -139,8 +162,8 @@ impl SampledWavelengths {
 /// `Spectrum` (e.g. `PointLight::intensity`) can hold whichever concrete
 /// implementation without itself becoming generic.
 ///
-/// v0 scope: this trait plus `ConstantSpectrum` only. `DenselySampledSpectrum`/
-/// `PiecewiseLinearSpectrum`/`BlackbodySpectrum` slot in later as more `impl`s
+/// v0 scope: this trait plus `ConstantSpectrum` and `PiecewiseLinearSpectrum`.
+/// `DenselySampledSpectrum`/`BlackbodySpectrum` slot in later as more `impl`s
 /// behind this same trait — no interface change needed. The RGB-to-spectrum
 /// types (`RGBAlbedoSpectrum` et al.) depend on a large precomputed
 /// Jakob–Hanika coefficient table this repo doesn't have; deferred as a
@@ -186,10 +209,82 @@ impl Spectrum for ConstantSpectrum {
     }
 }
 
+/// §4.5.3 — linearly interpolates between explicit `(wavelength, value)`
+/// sample pairs, zero outside their range. The first genuinely
+/// wavelength-*dependent* `Spectrum` in this crate — `ConstantSpectrum`
+/// can't produce color at all (same value everywhere means every hero
+/// wavelength sample comes back equal, so `PixelSensor`'s RGB pass-through
+/// collapses to grayscale).
+///
+/// pbrt's real reflectance/illuminant spectra come from measured data or the
+/// Jakob–Hanika RGB-to-spectrum solver — this repo has neither (see the
+/// trait doc comment), so callers currently hand-author illustrative sample
+/// points instead (see e.g. `rspbr-cli`'s hardcoded scene). The
+/// interpolation algorithm itself is the real pbrt one; only the input data
+/// is a placeholder, same as `ConstantSpectrum` before it and `DiffuseMaterial`
+/// before that.
+pub struct PiecewiseLinearSpectrum {
+    /// Strictly increasing.
+    lambdas: Vec<f32>,
+    values: Vec<f32>,
+}
+
+impl PiecewiseLinearSpectrum {
+    pub fn new(lambdas: Vec<f32>, values: Vec<f32>) -> Self {
+        assert_eq!(lambdas.len(), values.len(), "lambdas/values must be the same length");
+        assert!(lambdas.len() >= 2, "need at least two samples to interpolate between");
+        assert!(
+            lambdas.windows(2).all(|w| w[0] < w[1]),
+            "lambdas must be strictly increasing"
+        );
+        Self { lambdas, values }
+    }
+}
+
+impl Spectrum for PiecewiseLinearSpectrum {
+    fn eval(&self, lambda: f32) -> f32 {
+        if lambda < self.lambdas[0] || lambda > *self.lambdas.last().unwrap() {
+            return 0.0;
+        }
+
+        // Rightmost sample index `o` with `lambdas[o] <= lambda`, clamped so
+        // `o + 1` stays in bounds — pbrt's `FindInterval`.
+        let o = (self.lambdas.partition_point(|&l| l <= lambda).saturating_sub(1))
+            .min(self.lambdas.len() - 2);
+
+        let t = (lambda - self.lambdas[o]) / (self.lambdas[o + 1] - self.lambdas[o]);
+        self.values[o] + t * (self.values[o + 1] - self.values[o])
+    }
+
+    fn max_value(&self) -> f32 {
+        self.values.iter().cloned().fold(f32::MIN, f32::max)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::constants::{LAMBDA_MAX, LAMBDA_MIN};
+
+    #[test]
+    fn average_is_the_mean_of_the_four_components() {
+        let s = SampledSpectrum(Vec4::new(1.0, 2.0, 3.0, 4.0));
+        assert_eq!(s.average(), 2.5);
+    }
+
+    #[test]
+    fn safe_div_divides_componentwise() {
+        let a = SampledSpectrum(Vec4::new(1.0, 4.0, 9.0, 16.0));
+        let b = SampledSpectrum(Vec4::splat(2.0));
+        assert_eq!(a.safe_div(b), SampledSpectrum(Vec4::new(0.5, 2.0, 4.5, 8.0)));
+    }
+
+    #[test]
+    fn safe_div_returns_zero_for_zero_divisor_instead_of_nan() {
+        let a = SampledSpectrum(Vec4::new(1.0, 2.0, 3.0, 4.0));
+        let b = SampledSpectrum(Vec4::new(0.0, 1.0, 0.0, 2.0));
+        assert_eq!(a.safe_div(b), SampledSpectrum(Vec4::new(0.0, 2.0, 0.0, 2.0)));
+    }
 
     #[test]
     fn sample_uniform_hero_wavelength_matches_lerp() {
@@ -276,5 +371,51 @@ mod tests {
         let spectrum = ConstantSpectrum::new(0.5);
         let swl = SampledWavelengths::sample_uniform(0.3, LAMBDA_MIN, LAMBDA_MAX);
         assert_eq!(spectrum.sample(&swl), SampledSpectrum(Vec4::splat(0.5)));
+    }
+
+    #[test]
+    fn piecewise_linear_is_zero_outside_its_range() {
+        let spectrum = PiecewiseLinearSpectrum::new(vec![400.0, 500.0, 600.0], vec![0.1, 0.9, 0.2]);
+        assert_eq!(spectrum.eval(399.9), 0.0);
+        assert_eq!(spectrum.eval(600.1), 0.0);
+    }
+
+    #[test]
+    fn piecewise_linear_matches_exact_sample_points() {
+        let spectrum = PiecewiseLinearSpectrum::new(vec![400.0, 500.0, 600.0], vec![0.1, 0.9, 0.2]);
+        assert!((spectrum.eval(400.0) - 0.1).abs() < 1e-6);
+        assert!((spectrum.eval(500.0) - 0.9).abs() < 1e-6);
+        assert!((spectrum.eval(600.0) - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn piecewise_linear_interpolates_between_sample_points() {
+        let spectrum = PiecewiseLinearSpectrum::new(vec![400.0, 500.0], vec![0.0, 1.0]);
+        assert!((spectrum.eval(450.0) - 0.5).abs() < 1e-6);
+        assert!((spectrum.eval(425.0) - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn piecewise_linear_max_value_is_the_largest_sample() {
+        let spectrum = PiecewiseLinearSpectrum::new(vec![400.0, 500.0, 600.0], vec![0.1, 0.9, 0.2]);
+        assert_eq!(spectrum.max_value(), 0.9);
+    }
+
+    #[test]
+    fn piecewise_linear_sample_varies_across_hero_wavelengths() {
+        // Unlike ConstantSpectrum, four hero wavelengths spread across a
+        // sloped region should *not* all come back equal.
+        let spectrum = PiecewiseLinearSpectrum::new(vec![LAMBDA_MIN, LAMBDA_MAX], vec![0.0, 1.0]);
+        let swl = SampledWavelengths::sample_uniform(0.0, LAMBDA_MIN, LAMBDA_MAX);
+        let sampled = spectrum.sample(&swl);
+        assert_ne!(sampled.0.x, sampled.0.y);
+        assert_ne!(sampled.0.y, sampled.0.z);
+        assert_ne!(sampled.0.z, sampled.0.w);
+    }
+
+    #[test]
+    #[should_panic(expected = "strictly increasing")]
+    fn piecewise_linear_rejects_non_increasing_lambdas() {
+        PiecewiseLinearSpectrum::new(vec![500.0, 400.0], vec![0.1, 0.2]);
     }
 }

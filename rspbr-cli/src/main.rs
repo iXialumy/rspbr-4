@@ -6,7 +6,7 @@ use rspbr_core::geometry::{Bounds2, Transform, Vec2, Vector3};
 use rspbr_core::light::PointLight;
 use rspbr_core::material::DiffuseMaterial;
 use rspbr_core::shapes::Sphere;
-use rspbr_core::spectrum::ConstantSpectrum;
+use rspbr_core::spectrum::{ConstantSpectrum, PiecewiseLinearSpectrum, Spectrum};
 use rspbr_core::{Film, RenderSettings, Renderer, RgbFilm, Scene};
 
 /// rspbr: GPU wavefront path tracer CLI.
@@ -26,10 +26,10 @@ struct Args {
     spp: u32,
 }
 
-fn diffuse_sphere(radius: f32, center: Vector3, reflectance: f32) -> Box<GeometricPrimitive> {
+fn diffuse_sphere(radius: f32, center: Vector3, reflectance: Box<dyn Spectrum>) -> Box<GeometricPrimitive> {
     Box::new(GeometricPrimitive::new(
         Box::new(Sphere::new(radius, Transform::translate(center))),
-        Box::new(DiffuseMaterial::new(Box::new(ConstantSpectrum::new(reflectance)))),
+        Box::new(DiffuseMaterial::new(reflectance)),
     ))
 }
 
@@ -41,32 +41,63 @@ fn point_light(position: Vector3, intensity: f32) -> Box<PointLight> {
     ))
 }
 
+/// Hand-picked, illustrative reflectance curves — not measured data or a
+/// Jakob–Hanika RGB-to-spectrum solve, just enough wavelength dependence for
+/// `PixelSensor::to_sensor_rgb` to actually pull distinguishable colors out
+/// (see its doc comment). Each is a saturated-but-not-cartoonish bump/ramp
+/// over the [360, 830]nm visible range.
+fn reddish() -> Box<dyn Spectrum> {
+    Box::new(PiecewiseLinearSpectrum::new(
+        vec![360.0, 500.0, 580.0, 620.0, 830.0],
+        vec![0.05, 0.05, 0.3, 0.75, 0.8],
+    ))
+}
+
+fn greenish() -> Box<dyn Spectrum> {
+    Box::new(PiecewiseLinearSpectrum::new(
+        vec![360.0, 460.0, 530.0, 560.0, 620.0, 830.0],
+        vec![0.03, 0.05, 0.75, 0.8, 0.15, 0.03],
+    ))
+}
+
+fn blueish() -> Box<dyn Spectrum> {
+    Box::new(PiecewiseLinearSpectrum::new(
+        vec![360.0, 420.0, 480.0, 540.0, 830.0],
+        vec![0.75, 0.8, 0.35, 0.05, 0.02],
+    ))
+}
+
 /// No scene-file format exists yet (that's v1's job), so this is hardcoded:
 /// a giant sphere as a ground plane (the classic trick for a "floor" when
-/// `Sphere` is the only `Shape` implemented yet), three spheres of varying
-/// brightness close enough together to bounce light off each other, and
-/// three point lights from different directions. Every material/light is a
-/// `ConstantSpectrum`, so this renders in grayscale — see the note where
-/// this function is called about why color isn't possible yet.
+/// `Sphere` is the only `Shape` implemented yet), three colored spheres close
+/// enough together to bounce light off each other, and three point lights
+/// from different directions.
 ///
-/// Two things worth looking for in the render: soft double/triple shadows
-/// where the three lights' shadows don't overlap, and indirect bounce light
-/// visibly brightening the crevice between the two large spheres (and the
-/// floor beneath them) beyond what direct light alone reaches.
+/// Things worth looking for in the render: soft double/triple shadows where
+/// the three lights' shadows don't overlap; indirect bounce light visibly
+/// brightening the crevice between the red and green spheres (and the floor
+/// beneath them) beyond what direct light alone reaches; and a faint color
+/// tint bleeding from the bright red sphere onto its dark green neighbor —
+/// diffuse interreflection, not just brightness.
 fn hardcoded_scene(width: u32, height: u32) -> Scene {
     let mut scene = Scene::new();
 
     // Floor: radius 1000 puts its surface at y = -1 near the origin, close
     // enough to flat to read as a ground plane in view.
-    scene.add_primitive(diffuse_sphere(1000.0, Vector3::new(0.0, -1001.0, 0.0), 0.5));
+    scene.add_primitive(diffuse_sphere(
+        1000.0,
+        Vector3::new(0.0, -1001.0, 0.0),
+        Box::new(ConstantSpectrum::new(0.5)),
+    ));
 
-    // Bright sphere: reflects plenty of light onto its darker neighbor.
-    scene.add_primitive(diffuse_sphere(1.0, Vector3::new(-1.6, 0.0, 0.0), 0.85));
-    // Dark sphere, tucked close behind/beside the bright one — the crevice
-    // between them is where indirect bounce light shows up most clearly.
-    scene.add_primitive(diffuse_sphere(1.0, Vector3::new(1.2, 0.0, -0.7), 0.2));
-    // Small sphere out front, closer to the camera, for depth variety.
-    scene.add_primitive(diffuse_sphere(0.5, Vector3::new(0.0, -0.5, 1.6), 0.6));
+    // Bright red sphere: reflects plenty of (reddish) light onto its dark neighbor.
+    scene.add_primitive(diffuse_sphere(1.0, Vector3::new(-1.6, 0.0, 0.0), reddish()));
+    // Dark green sphere, tucked close behind/beside the red one — the
+    // crevice between them is where indirect bounce light (and color
+    // bleed) shows up most clearly.
+    scene.add_primitive(diffuse_sphere(1.0, Vector3::new(1.2, 0.0, -0.7), greenish()));
+    // Small blue sphere out front, closer to the camera, for depth variety.
+    scene.add_primitive(diffuse_sphere(0.5, Vector3::new(0.0, -0.5, 1.6), blueish()));
 
     scene.add_light(point_light(Vector3::new(4.0, 5.0, -3.0), 120.0)); // key
     scene.add_light(point_light(Vector3::new(-5.0, 3.0, 2.0), 30.0)); // fill
