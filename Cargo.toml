@@ -16,3 +16,4 @@ thiserror = "1"
 image = "0.25"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+indicatif = "0.17"

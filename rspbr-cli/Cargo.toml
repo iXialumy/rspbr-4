@@ -11,6 +11,7 @@ pollster.workspace = true
 image.workspace = true
 clap.workspace = true
 anyhow.workspace = true
+indicatif.workspace = true
 
 [[bin]]
 name = "rspbr"
