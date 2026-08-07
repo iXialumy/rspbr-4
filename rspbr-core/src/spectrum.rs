@@ -46,6 +46,15 @@ impl std::ops::AddAssign for SampledSpectrum {
     }
 }
 
+/// Component-wise product — pbrt's `SampledSpectrum::operator*(SampledSpectrum)`.
+impl std::ops::Mul for SampledSpectrum {
+    type Output = Self;
+
+    fn mul(self, rhs: Self) -> Self {
+        Self(self.0 * rhs.0)
+    }
+}
+
 impl std::ops::Mul<f32> for SampledSpectrum {
     type Output = Self;
 
@@ -74,6 +83,7 @@ impl std::ops::Div<f32> for SampledSpectrum {
 /// `sample_visible` (importance-sampled against the human visual-response
 /// curve) is deferred — same "deepen later" relationship as
 /// `IndependentSampler` vs. `StratifiedSampler`.
+#[derive(Clone, Copy)]
 pub struct SampledWavelengths {
     pub lambda: [f32; 4],
     pub pdf: [f32; 4],

@@ -167,6 +167,16 @@ impl std::ops::Sub for Point3 {
     }
 }
 
+/// `Point3 + Vector3 = Point3` — offsetting a position, e.g. spawning a ray
+/// origin along a surface normal.
+impl std::ops::Add<Vector3> for Point3 {
+    type Output = Point3;
+
+    fn add(self, rhs: Vector3) -> Point3 {
+        Point3(self.0 + rhs.0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ray {
     pub origin: Point3,
