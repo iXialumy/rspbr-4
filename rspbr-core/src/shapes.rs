@@ -38,7 +38,8 @@ pub struct ShapeIntersection {
 
 /// pbrt §6.1 — Shape Interface, narrowed to the ray-intersection core for v0 (see
 /// module doc comment for what's cut and why).
-pub trait Shape {
+/// `Send + Sync`: see `spectrum::Spectrum`'s doc comment.
+pub trait Shape: Send + Sync {
     /// Axis-aligned bounding box, in rendering space. §6.1 `Bounds`.
     fn bounds(&self) -> Bounds3;
 

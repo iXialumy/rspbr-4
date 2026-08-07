@@ -1690,6 +1690,7 @@ dependencies = [
  "pollster",
  "rand 0.10.2",
  "rand_pcg",
+ "rayon",
  "thiserror 1.0.69",
  "wgpu",
 ]

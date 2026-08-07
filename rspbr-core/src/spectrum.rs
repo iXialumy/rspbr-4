@@ -168,7 +168,11 @@ impl SampledWavelengths {
 /// types (`RGBAlbedoSpectrum` et al.) depend on a large precomputed
 /// Jakob–Hanika coefficient table this repo doesn't have; deferred as a
 /// genuinely separate, data-dependent subsystem.
-pub trait Spectrum {
+/// `Send + Sync`: `Box<dyn Spectrum>` values (material reflectances, light
+/// intensities, sensor response curves) live inside `Scene`/`Film`, which the
+/// rayon-parallel render loop in `render.rs` shares read-only across worker
+/// threads.
+pub trait Spectrum: Send + Sync {
     /// pbrt's `Float operator()(Float lambda) const` — evaluate at one
     /// wavelength (nm).
     fn eval(&self, lambda: f32) -> f32;

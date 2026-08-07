@@ -22,6 +22,7 @@ pub mod material; // Ch 10 (materials)
 pub mod scene; // scene assembly + GPU buffer layout
 pub mod gpu; // wgpu device/context management, pipelines
 pub mod integrator; // Ch 12 / Ch 15: wavefront path integrator orchestration
+pub mod parallel; // Appendix B.6: tile dispatch for the CPU render loop
 pub mod render; // top-level embeddable Renderer API
 
 pub use error::RenderError;

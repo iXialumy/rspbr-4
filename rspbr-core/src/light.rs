@@ -68,7 +68,7 @@ impl From<&SurfaceInteraction> for LightSampleContext {
     }
 }
 
-pub trait Light {
+pub trait Light: Send + Sync {
     fn phi(&self, lambda: SampledWavelengths) -> SampledSpectrum;
     fn light_type(&self) -> LightType;
     fn sample_li(

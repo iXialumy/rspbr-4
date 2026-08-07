@@ -45,7 +45,7 @@ impl From<&SurfaceInteraction> for MaterialEvalContext {
 /// that would need to call `lambda.terminate_secondary()` — unlike
 /// `Camera::generate_ray`, which keeps that door open for a future dispersive
 /// lens model.
-pub trait Material {
+pub trait Material: Send + Sync {
     /// pbrt's `GetBxDF` — evaluates this material's textures (v0: none, just a
     /// stored constant) at `ctx` and returns the resulting local reflectance
     /// model.

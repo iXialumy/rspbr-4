@@ -23,30 +23,11 @@ pub struct Resolution {
     pub y: u32,
 }
 
-/// pbrt §5.4.2 — The PixelSensor Class: converts a spectral radiance sample to
-/// RGB by integrating it against the sensor's spectral response curves —
-/// `to_sensor_rgb` is the real Monte Carlo estimator (`SafeDiv` by the
-/// wavelength pdf, response-curve `Sample`, `Average` across the 4 hero
-/// wavelengths), not a pass-through.
-///
-/// Narrowed vs. pbrt's real class in two ways, both now-real gaps rather
-/// than "whole missing subsystem" cuts, since the pieces they'd need
-/// (`Spectrum`) now exist:
-/// - No measured camera sensor data or `SolveCameraMatrix` white-balancing —
-///   `r_bar`/`g_bar`/`b_bar` default to the CIE 1931 X̄/Ȳ/Z̄ color-matching
-///   functions (pbrt's own default when no real sensor is specified), so
-///   `to_sensor_rgb` produces CIE XYZ directly, which this crate then
-///   converts straight to linear sRGB — pbrt keeps that as a separate,
-///   swappable `RGBColorSpace` step; v0 hardcodes sRGB's primaries instead of
-///   building that abstraction.
-/// - No `DenselySampledSpectrum` caching (a precomputed per-nm table pbrt
-///   builds once so repeated evaluation is O(1) instead of walking a
-///   `PiecewiseLinearSpectrum`'s samples) — `r_bar` et al. are plain
-///   `Box<dyn Spectrum>`, evaluated directly each call.
-/// - The X̄/Ȳ/Z̄ curves themselves are hand-picked sample points
-///   approximating the real tabulated CIE data (see the module doc comment
-///   pattern established by `PiecewiseLinearSpectrum`), not the actual
-///   471-entry 1nm-resolution table pbrt ships.
+/// pbrt §5.4.2 — The PixelSensor Class: converts a spectral radiance sample
+/// to RGB via the real Monte Carlo estimator (`to_sensor_rgb`), not a
+/// pass-through. Narrowed vs. pbrt: no measured sensor/white-balancing (`r_bar`
+/// et al. default to hand-picked CIE X̄/Ȳ/Z̄ approximations, pbrt's own
+/// no-sensor default), no `DenselySampledSpectrum` caching.
 pub struct PixelSensor {
     r_bar: Box<dyn Spectrum>,
     g_bar: Box<dyn Spectrum>,
@@ -82,20 +63,11 @@ impl PixelSensor {
         }
     }
 
-    /// pbrt's `PixelSensor::ToSensorRGB`: `L / lambda.PDF()` gives an
-    /// unbiased per-wavelength radiance estimate (`SafeDiv` since some pdf
-    /// components may be legitimately 0, e.g. after
-    /// `SampledWavelengths::terminate_secondary`); multiplying by each
-    /// response curve sampled at the same wavelengths and averaging the 4
-    /// hero-wavelength results is the Monte Carlo estimator for
-    /// ∫ response(λ) L(λ) dλ.
-    ///
-    /// Dividing that estimator by `CIE_Y_INTEGRAL` is what keeps a flat,
-    /// unit-radiance spectrum mapping to `Y ≈ 1` instead of `Y ≈ 107`: Ȳ(λ)
-    /// itself integrates to ~106.86 over the visible range, so without this
-    /// normalization every pixel would come out ~107x too bright — pbrt
-    /// bakes the same division into its default (no measured sensor) XYZ
-    /// path.
+    /// pbrt's `PixelSensor::ToSensorRGB`: `SafeDiv(L, pdf)` per response
+    /// curve, `Average`d over the 4 hero wavelengths, is the Monte Carlo
+    /// estimator for ∫response(λ)L(λ)dλ. Dividing by `CIE_Y_INTEGRAL`
+    /// (Ȳ(λ)'s own ~106.86 integral) keeps a flat unit spectrum at `Y ≈ 1`
+    /// instead of `Y ≈ 107` — without it every pixel is ~107x too bright.
     pub fn to_sensor_rgb(&self, l: SampledSpectrum, lambda: &SampledWavelengths) -> RGB {
         let l_over_pdf = l.safe_div(lambda.pdf());
         let xyz = Vec3::new(
@@ -167,7 +139,7 @@ fn cie_z_bar() -> PiecewiseLinearSpectrum {
 }
 
 /// pbrt §5.4.1 — Film Interface, narrowed to box-filter behavior for v0.
-pub trait Film {
+pub trait Film: Send + Sync {
     /// Accumulate a radiance sample at the given *discrete* pixel. §5.4.1
     /// `AddSample`.
     ///
@@ -231,6 +203,30 @@ impl RgbFilm {
             pixels: vec![Pixel::default(); (width * height) as usize],
         }
     }
+
+    /// Read-only access to the sensor, for callers (the parallel render loop
+    /// in `render.rs`) that need to do the `to_sensor_rgb` conversion
+    /// themselves ahead of the actual pixel write — see `accumulate_rgb`.
+    pub(crate) fn sensor(&self) -> &PixelSensor {
+        &self.sensor
+    }
+
+    /// The write half of `add_sample`, split out so a caller that has
+    /// already run the (read-only, thread-safe) `to_sensor_rgb` conversion
+    /// itself — e.g. once per pixel, after summing several samples locally
+    /// on a worker thread — can merge the result in with a single call,
+    /// rather than re-deriving RGB from `l`/`lambda` here.
+    pub(crate) fn accumulate_rgb(&mut self, p_film: IVec2, rgb: Vec3, weight: f32) {
+        assert!(p_film.x >= 0);
+        assert!(p_film.x < self.width as i32);
+        assert!(p_film.y >= 0);
+        assert!(p_film.y < self.height as i32);
+        let pixel = &mut self.pixels[p_film.y as usize * self.width as usize + p_film.x as usize];
+        pixel.rgb[0] += (rgb.x) as f64;
+        pixel.rgb[1] += (rgb.y) as f64;
+        pixel.rgb[2] += (rgb.z) as f64;
+        pixel.weight += weight as f64;
+    }
 }
 
 impl Film for RgbFilm {
@@ -241,21 +237,8 @@ impl Film for RgbFilm {
         lambda: &SampledWavelengths,
         weight: f32,
     ) {
-        // Convert sample radiance to Pixel Sensor RGB
         let rgb = self.sensor.to_sensor_rgb(l, lambda);
-
-        // Clamp values optionally (skip for now)
-
-        // Update pixel values with filtered sample contribution
-        assert!(p_film.x >= 0);
-        assert!(p_film.x < self.width as i32);
-        assert!(p_film.y >= 0);
-        assert!(p_film.y < self.height as i32);
-        let pixel = &mut self.pixels[p_film.y as usize * self.width as usize + p_film.x as usize];
-        pixel.rgb[0] += (rgb[0] * weight) as f64;
-        pixel.rgb[1] += (rgb[1] * weight) as f64;
-        pixel.rgb[2] += (rgb[2] * weight) as f64;
-        pixel.weight += weight as f64;
+        self.accumulate_rgb(p_film, rgb.0 * weight, weight);
     }
 
     fn get_image(&self) -> Vec<f32> {

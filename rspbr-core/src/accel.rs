@@ -37,7 +37,7 @@ pub struct PrimitiveIntersection<'a> {
 /// corresponds to a Shape method") — every method here just adds
 /// scene-assembly bookkeeping (material/light/medium binding, aggregation) on
 /// top of the equivalent `Shape` call.
-pub trait Primitive {
+pub trait Primitive: Send + Sync {
     /// Bounding box in rendering space. §7.1 `Bounds`.
     fn bounds(&self) -> Bounds3;
 
