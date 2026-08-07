@@ -14,7 +14,23 @@
 //! scan for a tree later doesn't touch anything above this module.
 
 use crate::geometry::{Bounds3, Ray};
-use crate::shapes::{Shape, ShapeIntersection};
+use crate::material::Material;
+use crate::shapes::{Shape, ShapeIntersection, SurfaceInteraction};
+
+/// A [`ShapeIntersection`] plus the material bound to whichever [`Primitive`]
+/// it came from. pbrt's real `SurfaceInteraction` carries a `material` field
+/// directly, set in place by `GeometricPrimitive::Intersect` — a lightweight
+/// `TaggedPointer` write. Rust's borrow checker doesn't let `SurfaceInteraction`
+/// hold a borrowed `&dyn Material` without threading a lifetime through
+/// `Shape` too (which doesn't know about materials at all), so instead
+/// `Primitive::intersect` returns this wrapper, borrowed from whichever
+/// primitive answered the query. Same information pbrt attaches in place,
+/// carried alongside instead of inside.
+pub struct PrimitiveIntersection<'a> {
+    pub intr: SurfaceInteraction,
+    pub t_hit: f32,
+    pub material: &'a dyn Material,
+}
 
 /// pbrt §7.1 — Primitive Interface. Deliberately shaped like `Shape` (pbrt: "the
 /// Primitive interface is composed of only three methods, each of which
@@ -26,7 +42,7 @@ pub trait Primitive {
     fn bounds(&self) -> Bounds3;
 
     /// Closest intersection along `ray` before `t_max`, if any. §7.1 `Intersect`.
-    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<ShapeIntersection>;
+    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<PrimitiveIntersection<'_>>;
 
     /// Existence-only intersection test (shadow rays). §7.1 `IntersectP`.
     fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool;
@@ -46,11 +62,12 @@ pub trait Primitive {
 /// later without changing anything that calls `Primitive::intersect`.
 pub struct GeometricPrimitive {
     pub shape: Box<dyn Shape>,
+    pub material: Box<dyn Material>,
 }
 
 impl GeometricPrimitive {
-    pub fn new(shape: Box<dyn Shape>) -> Self {
-        Self { shape }
+    pub fn new(shape: Box<dyn Shape>, material: Box<dyn Material>) -> Self {
+        Self { shape, material }
     }
 }
 
@@ -59,8 +76,13 @@ impl Primitive for GeometricPrimitive {
         self.shape.bounds()
     }
 
-    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<ShapeIntersection> {
-        self.shape.intersect(ray, t_max)
+    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<PrimitiveIntersection<'_>> {
+        let ShapeIntersection { intr, t_hit } = self.shape.intersect(ray, t_max)?;
+        Some(PrimitiveIntersection {
+            intr,
+            t_hit,
+            material: self.material.as_ref(),
+        })
     }
 
     fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool {
@@ -71,6 +93,7 @@ impl Primitive for GeometricPrimitive {
 /// pbrt §7.1 — `NaiveAggregate`: itself a `Primitive`
 /// Will later be replaced by an acceleration structure like a BVH.
 /// Right now it's just a grouping of Primitives.
+#[derive(Default)]
 pub struct NaiveAggregate {
     pub primitives: Vec<Box<dyn Primitive>>,
 }
@@ -90,7 +113,7 @@ impl Primitive for NaiveAggregate {
             .unwrap_or(Bounds3::EMPTY)
     }
 
-    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<ShapeIntersection> {
+    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<PrimitiveIntersection<'_>> {
         self.primitives.iter().fold(None, |closest, p| {
             let current_t_max = closest.as_ref().map_or(t_max, |c| c.t_hit);
             p.intersect(ray, current_t_max).or(closest)
@@ -106,20 +129,29 @@ impl Primitive for NaiveAggregate {
 mod tests {
     use super::*;
     use crate::geometry::{Point3, Transform, Vector3};
+    use crate::material::DiffuseMaterial;
     use crate::shapes::Sphere;
+    use crate::spectrum::ConstantSpectrum;
+
+    fn white_material() -> Box<dyn Material> {
+        Box::new(DiffuseMaterial::new(Box::new(ConstantSpectrum::new(0.8))))
+    }
 
     fn sphere_at(x: f32, radius: f32) -> Box<dyn Primitive> {
-        Box::new(GeometricPrimitive::new(Box::new(Sphere::new(
-            radius,
-            Transform::translate(Vector3::new(x, 0.0, 0.0)),
-        ))))
+        Box::new(GeometricPrimitive::new(
+            Box::new(Sphere::new(radius, Transform::translate(Vector3::new(x, 0.0, 0.0)))),
+            white_material(),
+        ))
     }
 
     fn sphere_off_axis(radius: f32) -> Box<dyn Primitive> {
-        Box::new(GeometricPrimitive::new(Box::new(Sphere::new(
-            radius,
-            Transform::translate(Vector3::new(0.0, 1000.0, 0.0)),
-        ))))
+        Box::new(GeometricPrimitive::new(
+            Box::new(Sphere::new(
+                radius,
+                Transform::translate(Vector3::new(0.0, 1000.0, 0.0)),
+            )),
+            white_material(),
+        ))
     }
 
     fn ray_along_x() -> Ray {

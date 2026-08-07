@@ -1,0 +1,73 @@
+//! Ch 10 — Materials (the material half; textures live in `texture.rs`, §10.1–10.4,
+//! and are deferred entirely — see below).
+//!
+//! pbrt's real `Material::GetBxDF` is a template over `TextureEvaluator`
+//! (`BasicTextureEvaluator`/`UniversalTextureEvaluator`), letting wavefront
+//! kernels choose a fast-but-incomplete texture evaluator vs. a slow-but-complete
+//! one per queue. That split only matters once a texture system exists; v0 has
+//! none (§10.1–10.4 cut as a whole missing subsystem, same as area lights before
+//! `PointLight`), so `get_bxdf` takes no evaluator parameter at all.
+//!
+//! Also cut, same "whole missing subsystem" reasoning: normal/bump mapping
+//! (`Material::GetNormalMap`/`GetDisplacement`), `BSSRDF` (subsurface
+//! scattering), and `MixMaterial` (stochastic blend of two materials). None of
+//! those are a narrowing of `Material::GetBxDF` itself — they're separate
+//! methods/materials this crate doesn't have yet.
+
+use crate::bxdf::{BxDF, DiffuseBxDF};
+use crate::geometry::{Normal3, Point3};
+use crate::shapes::SurfaceInteraction;
+use crate::spectrum::{SampledWavelengths, Spectrum};
+
+/// pbrt's `MaterialEvalContext` narrowed to what `SurfaceInteraction` actually
+/// carries today. Real pbrt also has `wo`, `dpdus`, and `uv` — needed for
+/// texture lookups and anisotropic frames, neither of which v0 has (see the
+/// module doc comment, and [`crate::bxdf::BSDF::new_from_normal`]).
+pub struct MaterialEvalContext {
+    pub p: Point3,
+    pub n: Normal3,
+    pub ns: Normal3,
+}
+
+impl From<&SurfaceInteraction> for MaterialEvalContext {
+    fn from(si: &SurfaceInteraction) -> Self {
+        Self {
+            p: si.p,
+            n: si.n,
+            ns: si.n,
+        }
+    }
+}
+
+/// pbrt §10.5 — Material Interface, narrowed to its one essential method for
+/// v0: turning a hit point into a local reflectance model. `lambda` is `&`
+/// (not `&mut`) since no v0 material simulates wavelength-dependent effects
+/// that would need to call `lambda.terminate_secondary()` — unlike
+/// `Camera::generate_ray`, which keeps that door open for a future dispersive
+/// lens model.
+pub trait Material {
+    /// pbrt's `GetBxDF` — evaluates this material's textures (v0: none, just a
+    /// stored constant) at `ctx` and returns the resulting local reflectance
+    /// model.
+    fn get_bxdf(&self, ctx: &MaterialEvalContext, lambda: &SampledWavelengths) -> Box<dyn BxDF>;
+}
+
+/// pbrt §10.5.3 — Diffuse Material, narrowed to a constant reflectance: real
+/// pbrt's `DiffuseMaterial` holds a `SpectrumTexture reflectance`, sampled per
+/// hit point; v0 has no texture system (module doc comment), so this is
+/// always the same `Spectrum` everywhere on the surface.
+pub struct DiffuseMaterial {
+    pub reflectance: Box<dyn Spectrum>,
+}
+
+impl DiffuseMaterial {
+    pub fn new(reflectance: Box<dyn Spectrum>) -> Self {
+        Self { reflectance }
+    }
+}
+
+impl Material for DiffuseMaterial {
+    fn get_bxdf(&self, _ctx: &MaterialEvalContext, lambda: &SampledWavelengths) -> Box<dyn BxDF> {
+        Box::new(DiffuseBxDF::new(self.reflectance.sample(lambda)))
+    }
+}

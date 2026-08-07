@@ -4,14 +4,14 @@
 //! loader, Blender plugin exporter, etc.) builds a `Scene` via this API without
 //! knowing anything about wgpu or WGSL.
 
+use crate::accel::{NaiveAggregate, Primitive};
 use crate::camera::PerspectiveCamera;
 use crate::light::Light;
-use crate::shapes::TriangleMesh;
 
 #[derive(Default)]
 pub struct Scene {
     pub camera: Option<PerspectiveCamera>,
-    pub meshes: Vec<TriangleMesh>,
+    pub aggregate: NaiveAggregate,
     pub lights: Vec<Box<dyn Light>>,
 }
 
@@ -25,8 +25,8 @@ impl Scene {
         self
     }
 
-    pub fn add_mesh(&mut self, mesh: TriangleMesh) -> &mut Self {
-        self.meshes.push(mesh);
+    pub fn add_primitive(&mut self, primitive: Box<dyn Primitive>) -> &mut Self {
+        self.aggregate.primitives.push(primitive);
         self
     }
 

@@ -16,7 +16,7 @@ use std::f32::consts::PI;
 
 bitflags! {
     #[derive(Clone, Copy, Debug, PartialEq)]
-    struct BxDFFlags: u8 {
+    pub struct BxDFFlags: u8 {
         const Unset = 0;
         const Reflection = 1 << 0;
         const Transmission = 1 << 1;
@@ -59,22 +59,23 @@ impl BxDFFlags {
     }
 }
 
-enum TransportMode {
+#[derive(Clone, Copy)]
+pub enum TransportMode {
     Radiance,
     Importance,
 }
 
-struct BSDFSample {
-    f: SampledSpectrum,
-    wi: Vector3,
-    pdf: f32,
-    bxdf_flags: BxDFFlags,
-    eta: f32,                  // Default 1
-    pdf_is_proportional: bool, // Default false
+pub struct BSDFSample {
+    pub f: SampledSpectrum,
+    pub wi: Vector3,
+    pub pdf: f32,
+    pub bxdf_flags: BxDFFlags,
+    pub eta: f32,                  // Default 1
+    pub pdf_is_proportional: bool, // Default false
 }
 
 bitflags! {
-    struct BxDfReflTransFlags: u8 {
+    pub struct BxDfReflTransFlags: u8 {
         const Unset = 0;
         const Reflection = 1 << 0;
         const Transmission = 1 << 1;
@@ -82,20 +83,33 @@ bitflags! {
     }
 }
 
-struct BSDF {
+pub struct BSDF {
     bxdf: Box<dyn BxDF>,
     frame: Frame,
 }
 
 impl BSDF {
-    fn new(ns: Normal3, dpdus: Vector3, bxdf: Box<dyn BxDF>) -> Self {
+    pub fn new(ns: Normal3, dpdus: Vector3, bxdf: Box<dyn BxDF>) -> Self {
         Self {
             bxdf,
             frame: Frame::from_xz(dpdus.normalize(), ns.into()),
         }
     }
 
-    fn flags(&self) -> BxDFFlags {
+    /// Builds the shading frame from the normal alone (pbrt's `Frame::FromZ`),
+    /// for surfaces that don't carry a tangent (`dpdu`) yet — v0's `Sphere`
+    /// doesn't compute one (§6.2.2's parametric u/v equations aren't
+    /// implemented). Picks an arbitrary (but valid) tangent basis; revisit
+    /// once a shape needs anisotropic reflection, which does depend on a
+    /// real `dpdu`.
+    pub fn new_from_normal(ns: Normal3, bxdf: Box<dyn BxDF>) -> Self {
+        Self {
+            bxdf,
+            frame: Frame::from_z(ns.into()),
+        }
+    }
+
+    pub fn flags(&self) -> BxDFFlags {
         self.bxdf.flags()
     }
 
@@ -107,7 +121,7 @@ impl BSDF {
         self.frame.from_local(v)
     }
 
-    fn f(&self, wo_render: Vector3, wi_render: Vector3, mode: TransportMode) -> SampledSpectrum {
+    pub fn f(&self, wo_render: Vector3, wi_render: Vector3, mode: TransportMode) -> SampledSpectrum {
         let wi = self.render_to_local(wi_render);
         let wo = self.render_to_local(wo_render);
 
@@ -141,7 +155,7 @@ impl BSDF {
         specific_bxdf.f(wo, wi, mode)
     }
 
-    fn sample_f(
+    pub fn sample_f(
         &self,
         wo_render: Vector3,
         u: f32,
@@ -161,7 +175,7 @@ impl BSDF {
         Some(bs)
     }
 
-    fn pdf(
+    pub fn pdf(
         &self,
         wo_render: Vector3,
         wi_render: Vector3,
@@ -188,7 +202,7 @@ impl BSDF {
 /// `: Any` lets [`BSDF::f_specialized`] downcast the erased `Box<dyn BxDF>`
 /// back to a concrete type — the Rust equivalent of pbrt's
 /// `BxDF::CastOrNullptr`, which relies on `TaggedPointer`'s runtime type tag.
-trait BxDF: Any {
+pub trait BxDF: Any {
     fn flags(&self) -> BxDFFlags;
     fn f(&self, wo: Vector3, wi: Vector3, mode: TransportMode) -> SampledSpectrum;
     fn sample_f(
@@ -245,8 +259,14 @@ fn abs_cos_theta(w: Vector3) -> f32 {
     w.0.z.abs()
 }
 
-struct DiffuseBxDF {
+pub struct DiffuseBxDF {
     reflectance: SampledSpectrum,
+}
+
+impl DiffuseBxDF {
+    pub fn new(reflectance: SampledSpectrum) -> Self {
+        Self { reflectance }
+    }
 }
 
 impl BxDF for DiffuseBxDF {

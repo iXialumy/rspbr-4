@@ -17,7 +17,8 @@ pub mod shapes; // Ch 6
 pub mod accel; // Ch 7: acceleration structure (BVH)
 pub mod light; // Ch 8
 pub mod bxdf; // Ch 9
-pub mod texture; // Ch 10
+pub mod texture; // Ch 10 (textures)
+pub mod material; // Ch 10 (materials)
 pub mod scene; // scene assembly + GPU buffer layout
 pub mod gpu; // wgpu device/context management, pipelines
 pub mod integrator; // Ch 12 / Ch 15: wavefront path integrator orchestration
