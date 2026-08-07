@@ -20,7 +20,6 @@
 //! (see `PrimitiveIntersection`'s doc comment in `accel.rs` for the same
 //! trade-off).
 
-use crate::accel::Primitive;
 use crate::bxdf::{BSDF, BxDfReflTransFlags, TransportMode};
 use crate::geometry::{Normal3, Point3, Ray, Vector3};
 use crate::light::LightSampleContext;
@@ -187,14 +186,14 @@ impl Integrator for SimplePathIntegrator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::accel::GeometricPrimitive;
+    use crate::accel::{GeometricPrimitive, Primitive};
     use crate::constants::{LAMBDA_MAX, LAMBDA_MIN};
     use crate::geometry::Transform;
-    use crate::light::PointLight;
-    use crate::material::DiffuseMaterial;
+    use crate::light::{Light, PointLight};
+    use crate::material::{DiffuseMaterial, Material};
     use crate::sampling::IndependentSampler;
-    use crate::shapes::Sphere;
-    use crate::spectrum::ConstantSpectrum;
+    use crate::shapes::{Shape, Sphere};
+    use crate::spectrum::{ConstantSpectrum, Spectrum};
     use glam::Vec4;
     use std::f32::consts::PI;
 
@@ -208,13 +207,13 @@ mod tests {
     /// straight along the surface normal.
     fn sphere_scene(reflectance: f32, light_z: f32, intensity: f32) -> Scene {
         let mut scene = Scene::new();
-        scene.add_primitive(Box::new(GeometricPrimitive::new(
-            Box::new(Sphere::new(1.0, Transform::IDENTITY)),
-            Box::new(DiffuseMaterial::new(Box::new(ConstantSpectrum::new(reflectance)))),
+        scene.add_primitive(Primitive::Geometric(GeometricPrimitive::new(
+            Shape::Sphere(Sphere::new(1.0, Transform::IDENTITY)),
+            Material::Diffuse(DiffuseMaterial::new(Spectrum::Constant(ConstantSpectrum::new(reflectance)))),
         )));
-        scene.add_light(Box::new(PointLight::new(
+        scene.add_light(Light::Point(PointLight::new(
             Transform::translate(Vector3::new(0.0, 0.0, light_z)),
-            Box::new(ConstantSpectrum::new(intensity)),
+            Spectrum::Constant(ConstantSpectrum::new(intensity)),
             1.0,
         )));
         scene
@@ -272,9 +271,9 @@ mod tests {
         // light (z=10) — but *behind* the camera ray's origin (z=5), so it
         // blocks the shadow ray without also being the first thing the
         // camera ray itself hits.
-        scene.add_primitive(Box::new(GeometricPrimitive::new(
-            Box::new(Sphere::new(0.3, Transform::translate(Vector3::new(0.0, 0.0, 7.0)))),
-            Box::new(DiffuseMaterial::new(Box::new(ConstantSpectrum::new(0.5)))),
+        scene.add_primitive(Primitive::Geometric(GeometricPrimitive::new(
+            Shape::Sphere(Sphere::new(0.3, Transform::translate(Vector3::new(0.0, 0.0, 7.0)))),
+            Material::Diffuse(DiffuseMaterial::new(Spectrum::Constant(ConstantSpectrum::new(0.5)))),
         )));
         let integrator = SimplePathIntegrator::new(5, true, false);
         let mut sampler = IndependentSampler::new(0, 1);
@@ -312,9 +311,9 @@ mod tests {
     #[test]
     fn li_is_black_when_scene_has_no_lights() {
         let mut scene = Scene::new();
-        scene.add_primitive(Box::new(GeometricPrimitive::new(
-            Box::new(Sphere::new(1.0, Transform::IDENTITY)),
-            Box::new(DiffuseMaterial::new(Box::new(ConstantSpectrum::new(0.8)))),
+        scene.add_primitive(Primitive::Geometric(GeometricPrimitive::new(
+            Shape::Sphere(Sphere::new(1.0, Transform::IDENTITY)),
+            Material::Diffuse(DiffuseMaterial::new(Spectrum::Constant(ConstantSpectrum::new(0.8)))),
         )));
         let integrator = SimplePathIntegrator::new(5, true, true);
         let mut sampler = IndependentSampler::new(0, 1);

@@ -6,6 +6,15 @@
 //! of the interface (backing `AreaLight`'s default `Sample()`); v0's only light is
 //! `PointLight` (Step 6, no area lights), so that's a whole subsystem cut, not a
 //! narrowing of something else depends on.
+//!
+//! `Shape` is a Rust `enum`, not `dyn Trait`: pbrt's `TaggedPointer` is a tagged
+//! union (type index + pointer), so anything holding one can always recover the
+//! concrete type/data — `dyn Trait` only gives dispatch, not that introspection
+//! (see docs/pbrt-chapter-map.md's Ch 7 "New open decision", resolved 2026-08-07).
+//! An `enum` + `match` gives both, same as the already-planned `BxDF` dispatch
+//! pattern (Ch 9's doc note) — needed here specifically because `gpu_accel.rs`
+//! has to read a primitive's concrete shape data back out to build its GPU
+//! acceleration structure, which a `dyn Shape` can't support.
 
 use crate::geometry::{Bounds3, Normal3, Point3, Ray, Transform, Vector3};
 use glam::Vec3;
@@ -37,19 +46,39 @@ pub struct ShapeIntersection {
 }
 
 /// pbrt §6.1 — Shape Interface, narrowed to the ray-intersection core for v0 (see
-/// module doc comment for what's cut and why).
-/// `Send + Sync`: see `spectrum::Spectrum`'s doc comment.
-pub trait Shape: Send + Sync {
+/// module doc comment for what's cut and why, including why this is an `enum`
+/// rather than `dyn Trait`). One variant per concrete shape — currently just
+/// `Sphere` — dispatching via `match`, mirroring `TaggedPointer::Dispatch`'s
+/// switch. `Send + Sync` come for free as long as every variant's payload is
+/// (true here — see `spectrum::Spectrum`'s doc comment for the general rule
+/// this project follows for its remaining `dyn Trait` interfaces).
+pub enum Shape {
+    Sphere(Sphere),
+}
+
+impl Shape {
     /// Axis-aligned bounding box, in rendering space. §6.1 `Bounds`.
-    fn bounds(&self) -> Bounds3;
+    pub fn bounds(&self) -> Bounds3 {
+        match self {
+            Shape::Sphere(s) => s.bounds(),
+        }
+    }
 
     /// Closest intersection along `ray` before `t_max`, if any. §6.1 `Intersect`.
-    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<ShapeIntersection>;
+    pub fn intersect(&self, ray: &Ray, t_max: f32) -> Option<ShapeIntersection> {
+        match self {
+            Shape::Sphere(s) => s.intersect(ray, t_max),
+        }
+    }
 
     /// Existence-only intersection test. pbrt notes this can be cheaper than
     /// `intersect` when the caller doesn't need hit details (e.g. shadow rays).
     /// §6.1 `IntersectP`.
-    fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool;
+    pub fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool {
+        match self {
+            Shape::Sphere(s) => s.intersect_p(ray, t_max),
+        }
+    }
 }
 
 struct QuadricIntersection {
@@ -161,15 +190,15 @@ impl Sphere {
     }
 }
 
-impl Shape for Sphere {
-    fn bounds(&self) -> Bounds3 {
+impl Sphere {
+    pub fn bounds(&self) -> Bounds3 {
         self.render_from_object.apply_bounds(Bounds3 {
             min: Point3::new(-self.radius, -self.radius, -self.radius),
             max: Point3::new( self.radius,  self.radius,  self.radius),
         })
     }
 
-    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<ShapeIntersection> {
+    pub fn intersect(&self, ray: &Ray, t_max: f32) -> Option<ShapeIntersection> {
         let isect = self.basic_intersect(ray, t_max)?;
         let intr = Sphere::interaction_from_intersection(&isect, ray, &self.render_from_object);
         let shape_intersection = ShapeIntersection {
@@ -179,7 +208,7 @@ impl Shape for Sphere {
         Some(shape_intersection)
     }
 
-    fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool {
+    pub fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool {
         self.basic_intersect(ray, t_max).is_some()
     }
 }

@@ -1,19 +1,12 @@
 //! Ch 5 §5.4 — Film and Imaging.
 //!
-//! Read §5.4.1 "The Film Interface" for why `AddSample` takes a *weighted*
-//! contribution rather than just writing a pixel outright — the same film position
-//! can receive contributions from multiple nearby samples once a reconstruction
-//! filter (§5.4.3) is involved, so each pixel needs a running weighted sum, not a
-//! running average. v0 skips reconstruction filtering (box filter behavior: each
-//! sample contributes to exactly one pixel, weight 1) but keep the weighted-sum
-//! shape anyway — it's what makes adding a real filter later an addition, not a
-//! rewrite. See §5.4.5 for how the final image is resolved from those sums.
+//! `add_sample` takes a weighted contribution (not a plain write) so a future
+//! reconstruction filter can splat one sample across multiple pixels; v0 uses
+//! box-filter behavior (weight 1, one pixel) but keeps the weighted-sum shape.
 //!
-//! GPU note: pbrt's `Film::AddSample` assumes sequential, single-threaded calls.
-//! We don't have that guarantee once multiple GPU threads can touch the same pixel
-//! — see the open decision in docs/pbrt-chapter-map.md (atomics vs. splat/resolve
-//! pass). v0 sidesteps this: one thread per pixel, one sample per pixel, so there's
-//! no cross-thread contention to handle yet.
+//! GPU note: multiple threads can touch the same pixel; v0 sidesteps
+//! contention with one thread per pixel, one sample per pixel (see
+//! docs/pbrt-chapter-map.md for the open atomics/splat decision).
 
 use crate::spectrum::{PiecewiseLinearSpectrum, SampledSpectrum, SampledWavelengths, Spectrum, RGB};
 use glam::{IVec2, Vec3};
@@ -23,36 +16,31 @@ pub struct Resolution {
     pub y: u32,
 }
 
-/// pbrt §5.4.2 — The PixelSensor Class: converts a spectral radiance sample
-/// to RGB via the real Monte Carlo estimator (`to_sensor_rgb`), not a
-/// pass-through. Narrowed vs. pbrt: no measured sensor/white-balancing (`r_bar`
-/// et al. default to hand-picked CIE X̄/Ȳ/Z̄ approximations, pbrt's own
-/// no-sensor default), no `DenselySampledSpectrum` caching.
+/// pbrt §5.4.2 — PixelSensor. Narrowed: no measured sensor/white-balancing
+/// (`r_bar` et al. default to CIE X̄/Ȳ/Z̄), no `DenselySampledSpectrum` caching.
 pub struct PixelSensor {
-    r_bar: Box<dyn Spectrum>,
-    g_bar: Box<dyn Spectrum>,
-    b_bar: Box<dyn Spectrum>,
+    r_bar: Spectrum,
+    g_bar: Spectrum,
+    b_bar: Spectrum,
     pub imaging_ratio: f32,
 }
 
 impl PixelSensor {
-    /// pbrt's default (no explicit camera/sensor given): `r_bar`/`g_bar`/
-    /// `b_bar` are the CIE X̄/Ȳ/Z̄ matching functions directly, so
-    /// `to_sensor_rgb` produces CIE XYZ (converted to linear sRGB below)
-    /// rather than a real camera's native RGB response.
+    /// No-sensor default: response curves are CIE X̄/Ȳ/Z̄ directly, so
+    /// `to_sensor_rgb` produces XYZ rather than a real camera's RGB response.
     pub fn new(imaging_ratio: f32) -> Self {
         Self::with_response_curves(
-            Box::new(cie_x_bar()),
-            Box::new(cie_y_bar()),
-            Box::new(cie_z_bar()),
+            Spectrum::PiecewiseLinear(cie_x_bar()),
+            Spectrum::PiecewiseLinear(cie_y_bar()),
+            Spectrum::PiecewiseLinear(cie_z_bar()),
             imaging_ratio,
         )
     }
 
     pub fn with_response_curves(
-        r_bar: Box<dyn Spectrum>,
-        g_bar: Box<dyn Spectrum>,
-        b_bar: Box<dyn Spectrum>,
+        r_bar: Spectrum,
+        g_bar: Spectrum,
+        b_bar: Spectrum,
         imaging_ratio: f32,
     ) -> Self {
         Self {
@@ -63,11 +51,8 @@ impl PixelSensor {
         }
     }
 
-    /// pbrt's `PixelSensor::ToSensorRGB`: `SafeDiv(L, pdf)` per response
-    /// curve, `Average`d over the 4 hero wavelengths, is the Monte Carlo
-    /// estimator for ∫response(λ)L(λ)dλ. Dividing by `CIE_Y_INTEGRAL`
-    /// (Ȳ(λ)'s own ~106.86 integral) keeps a flat unit spectrum at `Y ≈ 1`
-    /// instead of `Y ≈ 107` — without it every pixel is ~107x too bright.
+    /// Monte Carlo estimate of ∫response(λ)L(λ)dλ. Divides by
+    /// `CIE_Y_INTEGRAL` so a flat unit spectrum lands at `Y ≈ 1`, not `≈ 107`.
     pub fn to_sensor_rgb(&self, l: SampledSpectrum, lambda: &SampledWavelengths) -> RGB {
         let l_over_pdf = l.safe_div(lambda.pdf());
         let xyz = Vec3::new(
@@ -79,15 +64,10 @@ impl PixelSensor {
     }
 }
 
-/// ∫ Ȳ(λ) dλ over the visible range — pbrt's `CIE_Y_integral` constant
-/// (`spectrum.h`). See `PixelSensor::to_sensor_rgb`'s doc comment for why
-/// this normalizes the response-curve estimator.
+/// ∫ Ȳ(λ) dλ — pbrt's `CIE_Y_integral` constant.
 const CIE_Y_INTEGRAL: f32 = 106.856_895;
 
-/// Standard CIE XYZ (D65) -> linear sRGB matrix — pbrt's default output
-/// `RGBColorSpace` (`RGBColorSpace::sRGB`) uses the same primaries; hardcoded
-/// here rather than building a general colorspace-primaries abstraction (see
-/// `PixelSensor`'s doc comment).
+/// CIE XYZ (D65) -> linear sRGB, hardcoded rather than a general colorspace abstraction.
 fn xyz_to_linear_srgb(xyz: Vec3) -> Vec3 {
     Vec3::new(
         3.2406 * xyz.x - 1.5372 * xyz.y - 0.4986 * xyz.z,
@@ -96,11 +76,7 @@ fn xyz_to_linear_srgb(xyz: Vec3) -> Vec3 {
     )
 }
 
-/// Hand-picked approximation of the CIE 1931 2° standard observer X̄(λ)
-/// color-matching function (bimodal: a small blue-violet lobe near 440nm,
-/// the main lobe peaking near 600nm) — see `PixelSensor`'s doc comment for
-/// why this is approximate, hand-authored data rather than the real
-/// tabulated curve.
+/// Hand-picked approximation of CIE X̄(λ), not the real tabulated curve.
 fn cie_x_bar() -> PiecewiseLinearSpectrum {
     PiecewiseLinearSpectrum::new(
         vec![
@@ -114,8 +90,7 @@ fn cie_x_bar() -> PiecewiseLinearSpectrum {
     )
 }
 
-/// Ȳ(λ) — the luminous-efficiency curve: a single peak at 555nm. See
-/// `cie_x_bar`'s doc comment.
+/// Ȳ(λ), luminous-efficiency curve, peak at 555nm.
 fn cie_y_bar() -> PiecewiseLinearSpectrum {
     PiecewiseLinearSpectrum::new(
         vec![380.0, 420.0, 460.0, 500.0, 540.0, 555.0, 580.0, 600.0, 620.0, 660.0, 700.0, 780.0],
@@ -123,8 +98,7 @@ fn cie_y_bar() -> PiecewiseLinearSpectrum {
     )
 }
 
-/// Z̄(λ) — a single blue lobe peaking near 445nm, negligible above ~550nm.
-/// See `cie_x_bar`'s doc comment.
+/// Z̄(λ), blue lobe peaking near 445nm.
 fn cie_z_bar() -> PiecewiseLinearSpectrum {
     PiecewiseLinearSpectrum::new(
         vec![
@@ -140,16 +114,9 @@ fn cie_z_bar() -> PiecewiseLinearSpectrum {
 
 /// pbrt §5.4.1 — Film Interface, narrowed to box-filter behavior for v0.
 pub trait Film: Send + Sync {
-    /// Accumulate a radiance sample at the given *discrete* pixel. §5.4.1
-    /// `AddSample`.
-    ///
-    /// pbrt's real `AddSample` takes an integer `Point2i`, not a continuous
-    /// position — by the time this is called, filter importance sampling
-    /// (§5.4.3) has already turned a continuous film-space sample into a
-    /// chosen pixel and a `weight`. That mapping happens upstream of `Film`,
-    /// not inside it. `visibleSurface` (AOV surface data) is cut for v0 — a
-    /// whole subsystem this crate doesn't have yet. `lambda` stays: it's the
-    /// mechanism `PixelSensor::to_sensor_rgb` needs to turn `l` into RGB.
+    /// Accumulate a radiance sample at a discrete pixel (§5.4.1 `AddSample`).
+    /// Filter importance sampling already resolved the pixel/weight upstream.
+    /// No `visibleSurface` (AOV) support yet.
     fn add_sample(
         &mut self,
         p_film: IVec2,
@@ -158,8 +125,7 @@ pub trait Film: Send + Sync {
         weight: f32,
     );
 
-    /// Resolve accumulated samples into a displayable image. §5.4.5.
-    /// Returns linear RGBA32F pixels, row-major.
+    /// Resolve accumulated samples into linear RGBA32F pixels, row-major (§5.4.5).
     fn get_image(&self) -> Vec<f32>;
 
     fn full_resolution(&self) -> Resolution;
@@ -201,6 +167,31 @@ impl RgbFilm {
             height,
             sensor: PixelSensor::new(1.0),
             pixels: vec![Pixel::default(); (width * height) as usize],
+        }
+    }
+
+    /// Builds a film from already-accumulated GPU pixel data (`(r, g, b,
+    /// weight)` per pixel, row-major). The GPU kernels already did the
+    /// spectral-to-RGB conversion and weighted accumulation on-device, so
+    /// this just reshapes into `Pixel` — `get_image`'s normalization is then
+    /// shared with the CPU path.
+    pub fn from_gpu_pixels(width: u32, height: u32, pixels: &[[f32; 4]]) -> Self {
+        assert_eq!(
+            pixels.len(),
+            (width * height) as usize,
+            "from_gpu_pixels: pixel data length must match width * height"
+        );
+        Self {
+            width,
+            height,
+            sensor: PixelSensor::new(1.0),
+            pixels: pixels
+                .iter()
+                .map(|&[r, g, b, weight]| Pixel {
+                    rgb: [r as f64, g as f64, b as f64],
+                    weight: weight as f64,
+                })
+                .collect(),
         }
     }
 
@@ -294,9 +285,9 @@ mod tests {
         // hand-computable: with r_bar = g_bar = b_bar = 1 everywhere,
         // to_sensor_rgb reduces to xyz_to_linear_srgb(splat(radiance / pdf)).
         let sensor = PixelSensor::with_response_curves(
-            Box::new(ConstantSpectrum::new(1.0)),
-            Box::new(ConstantSpectrum::new(1.0)),
-            Box::new(ConstantSpectrum::new(1.0)),
+            Spectrum::Constant(ConstantSpectrum::new(1.0)),
+            Spectrum::Constant(ConstantSpectrum::new(1.0)),
+            Spectrum::Constant(ConstantSpectrum::new(1.0)),
             1.0,
         );
         let lambda = lambda();

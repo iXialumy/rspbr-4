@@ -45,11 +45,24 @@ impl From<&SurfaceInteraction> for MaterialEvalContext {
 /// that would need to call `lambda.terminate_secondary()` — unlike
 /// `Camera::generate_ray`, which keeps that door open for a future dispersive
 /// lens model.
-pub trait Material: Send + Sync {
+///
+/// `enum`, not `dyn Trait`: same reasoning as `shapes::Shape` — `gpu_accel.rs`
+/// needs to read a primitive's concrete material data back out to build its
+/// GPU metadata buffer, which `TaggedPointer`'s tagged-union nature supports
+/// and `dyn Trait` doesn't. See that module's doc comment.
+pub enum Material {
+    Diffuse(DiffuseMaterial),
+}
+
+impl Material {
     /// pbrt's `GetBxDF` — evaluates this material's textures (v0: none, just a
     /// stored constant) at `ctx` and returns the resulting local reflectance
     /// model.
-    fn get_bxdf(&self, ctx: &MaterialEvalContext, lambda: &SampledWavelengths) -> Box<dyn BxDF>;
+    pub fn get_bxdf(&self, ctx: &MaterialEvalContext, lambda: &SampledWavelengths) -> Box<dyn BxDF> {
+        match self {
+            Material::Diffuse(m) => m.get_bxdf(ctx, lambda),
+        }
+    }
 }
 
 /// pbrt §10.5.3 — Diffuse Material, narrowed to a constant reflectance: real
@@ -57,16 +70,16 @@ pub trait Material: Send + Sync {
 /// hit point; v0 has no texture system (module doc comment), so this is
 /// always the same `Spectrum` everywhere on the surface.
 pub struct DiffuseMaterial {
-    pub reflectance: Box<dyn Spectrum>,
+    pub reflectance: Spectrum,
 }
 
 impl DiffuseMaterial {
-    pub fn new(reflectance: Box<dyn Spectrum>) -> Self {
+    pub fn new(reflectance: Spectrum) -> Self {
         Self { reflectance }
     }
 }
 
-impl Material for DiffuseMaterial {
+impl DiffuseMaterial {
     fn get_bxdf(&self, _ctx: &MaterialEvalContext, lambda: &SampledWavelengths) -> Box<dyn BxDF> {
         Box::new(DiffuseBxDF::new(self.reflectance.sample(lambda)))
     }

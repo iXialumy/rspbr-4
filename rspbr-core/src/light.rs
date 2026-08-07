@@ -68,17 +68,49 @@ impl From<&SurfaceInteraction> for LightSampleContext {
     }
 }
 
-pub trait Light: Send + Sync {
-    fn phi(&self, lambda: SampledWavelengths) -> SampledSpectrum;
-    fn light_type(&self) -> LightType;
-    fn sample_li(
+/// pbrt §12.1 — Light Interface, narrowed to the methods v0 actually calls.
+///
+/// `enum`, not `dyn Trait`: same reasoning as `shapes::Shape`/`material::Material`/
+/// `spectrum::Spectrum` — `gpu_accel.rs` needs to read a light's concrete data
+/// (position, intensity spectrum, scale) back out to build its GPU light
+/// buffer, which `TaggedPointer`'s tagged-union nature supports and `dyn
+/// Trait` doesn't. Only `PointLight` exists today; a second light type adds a
+/// variant here and a GPU light-tag dispatch in `shaders/wavefront.wgsl`, not
+/// a restructuring.
+pub enum Light {
+    Point(PointLight),
+}
+
+impl Light {
+    pub fn phi(&self, lambda: SampledWavelengths) -> SampledSpectrum {
+        match self {
+            Light::Point(l) => l.phi(lambda),
+        }
+    }
+
+    pub fn light_type(&self) -> LightType {
+        match self {
+            Light::Point(l) => l.light_type(),
+        }
+    }
+
+    pub fn sample_li(
         &self,
         ctx: LightSampleContext,
         u: Point2,
         lambda: SampledWavelengths,
         allow_incomplete_pdf: bool, // Default false
-    ) -> Option<LightLiSample>;
-    fn pdf_li(&self, ctx: LightSampleContext, wi: Vector3, allow_incomplete_pdf: bool) -> f32;
+    ) -> Option<LightLiSample> {
+        match self {
+            Light::Point(l) => l.sample_li(ctx, u, lambda, allow_incomplete_pdf),
+        }
+    }
+
+    pub fn pdf_li(&self, ctx: LightSampleContext, wi: Vector3, allow_incomplete_pdf: bool) -> f32 {
+        match self {
+            Light::Point(l) => l.pdf_li(ctx, wi, allow_incomplete_pdf),
+        }
+    }
 }
 
 /// §12.2 — a light that emits uniformly in all directions from a single
@@ -89,16 +121,16 @@ pub trait Light: Send + Sync {
 ///
 /// pbrt stores a `Spectrum I`, sampled against `lambda` inside `SampleLi`/
 /// `Phi` (`I->Sample(lambda)`), plus a separate `scale` factor. Per
-/// [[dyn_over_generics]], `Box<dyn Spectrum>` — not a generic — matches
+/// [[dyn_over_generics]], `Spectrum` — not a generic — matches
 /// pbrt's `TaggedPointer<Spectrum>` dispatch.
 pub struct PointLight {
-    render_from_light: Transform,
-    intensity: Box<dyn Spectrum>,
-    scale: f32,
+    pub(crate) render_from_light: Transform,
+    pub(crate) intensity: Spectrum,
+    pub(crate) scale: f32,
 }
 
 impl PointLight {
-    pub fn new(render_from_light: Transform, intensity: Box<dyn Spectrum>, scale: f32) -> Self {
+    pub fn new(render_from_light: Transform, intensity: Spectrum, scale: f32) -> Self {
         Self {
             render_from_light,
             intensity,
@@ -107,7 +139,7 @@ impl PointLight {
     }
 }
 
-impl Light for PointLight {
+impl PointLight {
     fn phi(&self, lambda: SampledWavelengths) -> SampledSpectrum {
         // Total power radiated over the sphere of directions: 4*Pi steradians.
         self.intensity.sample(&lambda) * (4.0 * PI * self.scale)
@@ -162,14 +194,14 @@ mod tests {
 
     #[test]
     fn light_type_is_delta_position() {
-        let light = PointLight::new(Transform::IDENTITY, Box::new(ConstantSpectrum::new(1.0)), 1.0);
+        let light = PointLight::new(Transform::IDENTITY, Spectrum::Constant(ConstantSpectrum::new(1.0)), 1.0);
         assert!(matches!(light.light_type(), LightType::DeltaPosition));
         assert!(light.light_type().is_delta_light());
     }
 
     #[test]
     fn phi_totals_power_over_the_sphere_of_directions() {
-        let light = PointLight::new(Transform::IDENTITY, Box::new(ConstantSpectrum::new(1.0)), 2.0);
+        let light = PointLight::new(Transform::IDENTITY, Spectrum::Constant(ConstantSpectrum::new(1.0)), 2.0);
         let phi = light.phi(lambda());
         let expected = SampledSpectrum(Vec4::splat(4.0 * PI * 2.0));
         assert_eq!(phi, expected);
@@ -177,7 +209,7 @@ mod tests {
 
     #[test]
     fn sample_li_points_toward_the_light_with_inverse_square_falloff() {
-        let light = PointLight::new(Transform::IDENTITY, Box::new(ConstantSpectrum::new(1.0)), 1.0);
+        let light = PointLight::new(Transform::IDENTITY, Spectrum::Constant(ConstantSpectrum::new(1.0)), 1.0);
         let ctx = ctx_at(Point3::new(0.0, 0.0, 5.0));
 
         let bs = light
@@ -194,7 +226,7 @@ mod tests {
     fn sample_li_follows_the_light_s_transform() {
         let light = PointLight::new(
             Transform::translate(Vector3::new(3.0, 0.0, 0.0)),
-            Box::new(ConstantSpectrum::new(1.0)),
+            Spectrum::Constant(ConstantSpectrum::new(1.0)),
             1.0,
         );
         let ctx = ctx_at(Point3::ZERO);
@@ -210,7 +242,7 @@ mod tests {
 
     #[test]
     fn sample_li_returns_none_when_coincident_with_the_light() {
-        let light = PointLight::new(Transform::IDENTITY, Box::new(ConstantSpectrum::new(1.0)), 1.0);
+        let light = PointLight::new(Transform::IDENTITY, Spectrum::Constant(ConstantSpectrum::new(1.0)), 1.0);
         let ctx = ctx_at(Point3::ZERO);
 
         assert!(light.sample_li(ctx, Point2::ZERO, lambda(), false).is_none());
@@ -218,7 +250,7 @@ mod tests {
 
     #[test]
     fn pdf_li_is_always_zero() {
-        let light = PointLight::new(Transform::IDENTITY, Box::new(ConstantSpectrum::new(1.0)), 1.0);
+        let light = PointLight::new(Transform::IDENTITY, Spectrum::Constant(ConstantSpectrum::new(1.0)), 1.0);
         let ctx = ctx_at(Point3::new(0.0, 0.0, 5.0));
         assert_eq!(light.pdf_li(ctx, Vector3::new(0.0, 0.0, -1.0), false), 0.0);
     }

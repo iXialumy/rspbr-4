@@ -14,7 +14,8 @@ pub mod sampling; // Ch 2 + Appendix A: Monte Carlo sampling
 pub mod camera; // Ch 5
 pub mod film; // Ch 5
 pub mod shapes; // Ch 6
-pub mod accel; // Ch 7: acceleration structure (BVH)
+pub mod accel; // Ch 7: acceleration structure (CPU, flat linear scan)
+pub mod gpu_accel; // Ch 7 GPU: wgpu native BLAS/TLAS scaffolding
 pub mod light; // Ch 8
 pub mod bxdf; // Ch 9
 pub mod texture; // Ch 10 (textures)
@@ -24,6 +25,7 @@ pub mod gpu; // wgpu device/context management, pipelines
 pub mod integrator; // Ch 12 / Ch 15: wavefront path integrator orchestration
 pub mod parallel; // Appendix B.6: tile dispatch for the CPU render loop
 pub mod render; // top-level embeddable Renderer API
+pub mod wavefront; // Ch 15: GPU wavefront kernel/queue scaffolding
 
 pub use error::RenderError;
 pub use film::{Film, RgbFilm};

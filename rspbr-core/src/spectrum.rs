@@ -157,32 +157,47 @@ impl SampledWavelengths {
 }
 
 /// §4.5.4 — a continuous spectral distribution function. pbrt dispatches over
-/// several concrete types via `TaggedPointer`; per [[dyn_over_generics]] this
-/// becomes a Rust `dyn Trait`, not a generic parameter, so any type storing a
-/// `Spectrum` (e.g. `PointLight::intensity`) can hold whichever concrete
-/// implementation without itself becoming generic.
+/// several concrete types via `TaggedPointer` — a tagged union, not a vtable
+/// (see [[dyn_over_generics]]'s 2026-08-07 refinement) — so this is a Rust
+/// `enum` dispatching via `match`, not `dyn Trait`: real pbrt's `Spectrum` is
+/// itself a small, closed `TaggedPointer` set (`Constant`/`DenselySampled`/
+/// `PiecewiseLinear`/`Blackbody`/three `RGB*` spectra), the same shape
+/// `Shape`/`Material` already moved to for the identical reason (`gpu_accel.rs`
+/// needs to read concrete spectrum data — e.g. `ConstantSpectrum::c` — back out).
 ///
-/// v0 scope: this trait plus `ConstantSpectrum` and `PiecewiseLinearSpectrum`.
-/// `DenselySampledSpectrum`/`BlackbodySpectrum` slot in later as more `impl`s
-/// behind this same trait — no interface change needed. The RGB-to-spectrum
-/// types (`RGBAlbedoSpectrum` et al.) depend on a large precomputed
-/// Jakob–Hanika coefficient table this repo doesn't have; deferred as a
-/// genuinely separate, data-dependent subsystem.
-/// `Send + Sync`: `Box<dyn Spectrum>` values (material reflectances, light
-/// intensities, sensor response curves) live inside `Scene`/`Film`, which the
-/// rayon-parallel render loop in `render.rs` shares read-only across worker
-/// threads.
-pub trait Spectrum: Send + Sync {
+/// v0 scope: `Constant` and `PiecewiseLinear` variants only.
+/// `DenselySampledSpectrum`/`BlackbodySpectrum` slot in as new variants later —
+/// no interface change needed, same as adding a match arm always is. The
+/// RGB-to-spectrum types (`RGBAlbedoSpectrum` et al.) depend on a large
+/// precomputed Jakob–Hanika coefficient table this repo doesn't have;
+/// deferred as a genuinely separate, data-dependent subsystem.
+pub enum Spectrum {
+    Constant(ConstantSpectrum),
+    PiecewiseLinear(PiecewiseLinearSpectrum),
+}
+
+impl Spectrum {
     /// pbrt's `Float operator()(Float lambda) const` — evaluate at one
     /// wavelength (nm).
-    fn eval(&self, lambda: f32) -> f32;
+    pub fn eval(&self, lambda: f32) -> f32 {
+        match self {
+            Spectrum::Constant(s) => s.eval(lambda),
+            Spectrum::PiecewiseLinear(s) => s.eval(lambda),
+        }
+    }
 
-    fn max_value(&self) -> f32;
+    pub fn max_value(&self) -> f32 {
+        match self {
+            Spectrum::Constant(s) => s.max_value(),
+            Spectrum::PiecewiseLinear(s) => s.max_value(),
+        }
+    }
 
-    /// Evaluate at all 4 hero wavelengths. Default impl calls `eval` per
-    /// wavelength; concrete types are free to override with something
-    /// cheaper (e.g. a single table lookup covering all 4 at once).
-    fn sample(&self, lambda: &SampledWavelengths) -> SampledSpectrum {
+    /// Evaluate at all 4 hero wavelengths — pbrt's default `Sample`, calling
+    /// `eval` once per wavelength. No variant currently overrides this with
+    /// something cheaper (e.g. a single table lookup covering all 4 at once);
+    /// add one if a future variant needs it.
+    pub fn sample(&self, lambda: &SampledWavelengths) -> SampledSpectrum {
         SampledSpectrum(Vec4::new(
             self.eval(lambda.lambda[0]),
             self.eval(lambda.lambda[1]),
@@ -203,7 +218,7 @@ impl ConstantSpectrum {
     }
 }
 
-impl Spectrum for ConstantSpectrum {
+impl ConstantSpectrum {
     fn eval(&self, _lambda: f32) -> f32 {
         self.c
     }
@@ -245,7 +260,15 @@ impl PiecewiseLinearSpectrum {
     }
 }
 
-impl Spectrum for PiecewiseLinearSpectrum {
+impl PiecewiseLinearSpectrum {
+    /// `(lambdas, values)` sample pairs, in order — `gpu_accel.rs` needs
+    /// these to upload a GPU-side copy of this spectrum (see that module's
+    /// `GpuSpectrumDesc`), the same way `ConstantSpectrum::c` is already
+    /// public for the same reason.
+    pub fn samples(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
+        self.lambdas.iter().copied().zip(self.values.iter().copied())
+    }
+
     fn eval(&self, lambda: f32) -> f32 {
         if lambda < self.lambdas[0] || lambda > *self.lambdas.last().unwrap() {
             return 0.0;
@@ -372,7 +395,7 @@ mod tests {
 
     #[test]
     fn constant_spectrum_sample_fills_all_four_wavelengths() {
-        let spectrum = ConstantSpectrum::new(0.5);
+        let spectrum = Spectrum::Constant(ConstantSpectrum::new(0.5));
         let swl = SampledWavelengths::sample_uniform(0.3, LAMBDA_MIN, LAMBDA_MAX);
         assert_eq!(spectrum.sample(&swl), SampledSpectrum(Vec4::splat(0.5)));
     }
@@ -409,7 +432,7 @@ mod tests {
     fn piecewise_linear_sample_varies_across_hero_wavelengths() {
         // Unlike ConstantSpectrum, four hero wavelengths spread across a
         // sloped region should *not* all come back equal.
-        let spectrum = PiecewiseLinearSpectrum::new(vec![LAMBDA_MIN, LAMBDA_MAX], vec![0.0, 1.0]);
+        let spectrum = Spectrum::PiecewiseLinear(PiecewiseLinearSpectrum::new(vec![LAMBDA_MIN, LAMBDA_MAX], vec![0.0, 1.0]));
         let swl = SampledWavelengths::sample_uniform(0.0, LAMBDA_MIN, LAMBDA_MAX);
         let sampled = spectrum.sample(&swl);
         assert_ne!(sampled.0.x, sampled.0.y);

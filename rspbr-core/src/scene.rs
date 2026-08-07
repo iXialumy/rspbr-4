@@ -12,7 +12,7 @@ use crate::light::Light;
 pub struct Scene {
     pub camera: Option<PerspectiveCamera>,
     pub aggregate: NaiveAggregate,
-    pub lights: Vec<Box<dyn Light>>,
+    pub lights: Vec<Light>,
 }
 
 impl Scene {
@@ -25,12 +25,12 @@ impl Scene {
         self
     }
 
-    pub fn add_primitive(&mut self, primitive: Box<dyn Primitive>) -> &mut Self {
+    pub fn add_primitive(&mut self, primitive: Primitive) -> &mut Self {
         self.aggregate.primitives.push(primitive);
         self
     }
 
-    pub fn add_light(&mut self, light: Box<dyn Light>) -> &mut Self {
+    pub fn add_light(&mut self, light: Light) -> &mut Self {
         self.lights.push(light);
         self
     }

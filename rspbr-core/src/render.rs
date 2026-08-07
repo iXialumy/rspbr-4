@@ -10,11 +10,13 @@ use crate::constants::{LAMBDA_MAX, LAMBDA_MIN};
 use crate::error::RenderError;
 use crate::film::RgbFilm;
 use crate::gpu::GpuContext;
+use crate::gpu_accel::GpuScene;
 use crate::integrator::{Integrator, SimplePathIntegrator};
 use crate::parallel::{parallel_for_2d, TileBounds};
 use crate::sampling::{IndependentSampler, Sampler};
 use crate::scene::Scene;
 use crate::spectrum::{SampledSpectrum, SampledWavelengths};
+use crate::wavefront::{WaveConfig, WavefrontState};
 use glam::{IVec2, Vec2, Vec3};
 
 #[derive(Clone, Copy, Debug)]
@@ -50,11 +52,9 @@ impl Renderer {
         })
     }
 
-    /// pbrt's `ImageTileIntegrator::Render` (§B.6): `parallel_for_2d` runs
-    /// one rayon task per tile, each with its own `IndependentSampler`,
-    /// merged into `film` afterward (see `parallel.rs`). Reseeding depends
-    /// only on `(pixel, sample_index, dimension)`, so output is deterministic
-    /// regardless of tiling/thread count. `on_pixel_done` is `Fn + Sync` since tiles call it concurrently.
+    /// pbrt's `ImageTileIntegrator::Render` (§B.6): one rayon task per tile,
+    /// merged into `film` after. `on_pixel_done` is `Fn + Sync` since tiles
+    /// call it concurrently.
     pub fn render(
         &self,
         scene: &Scene,
@@ -118,5 +118,45 @@ impl Renderer {
         }
 
         Ok(film)
+    }
+
+    /// The GPU wavefront path — same signature/contract as `render`, so
+    /// callers can pick either. v0 fixes `samples_per_wave == width * height`
+    /// (one wave = one sample per pixel), so this just loops
+    /// `samples_per_pixel` waves; decoupling wave size from image size to
+    /// match pbrt's memory-budget model is still open (Ch 8 in the chapter
+    /// map). `on_pixel_done` fires once per wave, not per pixel.
+    pub fn render_gpu(
+        &self,
+        scene: &Scene,
+        settings: RenderSettings,
+        on_pixel_done: impl Fn() + Sync,
+    ) -> Result<RgbFilm, RenderError> {
+        if scene.camera.is_none() {
+            return Err(RenderError::InvalidScene("scene has no camera set".into()));
+        }
+
+        let gpu_scene = GpuScene::from_scene(&self.gpu, scene);
+
+        let mut config = WaveConfig {
+            samples_per_wave: settings.width * settings.height,
+            image_width: settings.width,
+            image_height: settings.height,
+            max_depth: settings.max_depth,
+            light_count: gpu_scene.acceleration.light_count,
+            base_seed_hi: 0,
+            base_seed_lo: 0,
+            sample_index: 0,
+        };
+        let state = WavefrontState::new(&self.gpu, config, &gpu_scene);
+
+        for sample_index in 0..settings.samples_per_pixel {
+            config.sample_index = sample_index;
+            state.dispatch_wave(&self.gpu, config);
+            on_pixel_done();
+        }
+
+        let pixels = state.read_film(&self.gpu);
+        Ok(RgbFilm::from_gpu_pixels(settings.width, settings.height, &pixels))
     }
 }

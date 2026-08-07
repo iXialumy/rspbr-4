@@ -159,3 +159,14 @@ impl Camera for PerspectiveCamera {
         &self.transform
     }
 }
+
+impl PerspectiveCamera {
+    /// Raster space -> camera space, the one matrix `gpu_accel.rs` needs to
+    /// port `generate_ray`'s `camera_from_raster.apply_point(p_film)` step to
+    /// `shaders/wavefront.wgsl`'s `generate_camera_rays` kernel — the rest of
+    /// that method (`render_from_camera`) is already public via
+    /// `get_transform()`.
+    pub fn camera_from_raster(&self) -> &Transform {
+        &self.camera_from_raster
+    }
+}

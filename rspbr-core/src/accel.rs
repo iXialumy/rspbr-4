@@ -12,6 +12,12 @@
 //! not a BVH — same `Primitive` interface a real BVH fills in later (it's itself
 //! a `Primitive`, exactly like pbrt's `Aggregate`/`BVHAggregate`), so swapping the
 //! scan for a tree later doesn't touch anything above this module.
+//!
+//! `Primitive` is an `enum`, not `dyn Trait`, same reasoning as `shapes::Shape`/
+//! `material::Material` (see those modules' doc comments): `gpu_accel.rs` needs
+//! to read a primitive's concrete `GeometricPrimitive` (shape + material) back
+//! out to build GPU buffers, which `TaggedPointer`'s tagged-union nature
+//! supports and `dyn Trait` doesn't.
 
 use crate::geometry::{Bounds3, Ray};
 use crate::material::Material;
@@ -29,23 +35,46 @@ use crate::shapes::{Shape, ShapeIntersection, SurfaceInteraction};
 pub struct PrimitiveIntersection<'a> {
     pub intr: SurfaceInteraction,
     pub t_hit: f32,
-    pub material: &'a dyn Material,
+    pub material: &'a Material,
 }
 
 /// pbrt §7.1 — Primitive Interface. Deliberately shaped like `Shape` (pbrt: "the
 /// Primitive interface is composed of only three methods, each of which
 /// corresponds to a Shape method") — every method here just adds
 /// scene-assembly bookkeeping (material/light/medium binding, aggregation) on
-/// top of the equivalent `Shape` call.
-pub trait Primitive: Send + Sync {
+/// top of the equivalent `Shape` call. One variant per concrete primitive kind
+/// — currently `GeometricPrimitive` and `NaiveAggregate` (itself a primitive,
+/// same as pbrt's `Aggregate`) — dispatching via `match`, mirroring
+/// `TaggedPointer::Dispatch`'s switch (see the module doc comment).
+pub enum Primitive {
+    Geometric(GeometricPrimitive),
+    Aggregate(NaiveAggregate),
+}
+
+impl Primitive {
     /// Bounding box in rendering space. §7.1 `Bounds`.
-    fn bounds(&self) -> Bounds3;
+    pub fn bounds(&self) -> Bounds3 {
+        match self {
+            Primitive::Geometric(p) => p.bounds(),
+            Primitive::Aggregate(a) => a.bounds(),
+        }
+    }
 
     /// Closest intersection along `ray` before `t_max`, if any. §7.1 `Intersect`.
-    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<PrimitiveIntersection<'_>>;
+    pub fn intersect(&self, ray: &Ray, t_max: f32) -> Option<PrimitiveIntersection<'_>> {
+        match self {
+            Primitive::Geometric(p) => p.intersect(ray, t_max),
+            Primitive::Aggregate(a) => a.intersect(ray, t_max),
+        }
+    }
 
     /// Existence-only intersection test (shadow rays). §7.1 `IntersectP`.
-    fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool;
+    pub fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool {
+        match self {
+            Primitive::Geometric(p) => p.intersect_p(ray, t_max),
+            Primitive::Aggregate(a) => a.intersect_p(ray, t_max),
+        }
+    }
 }
 
 /// pbrt §7.1.1 — `GeometricPrimitive`: binds a `Shape` to the rest of what a
@@ -61,17 +90,17 @@ pub trait Primitive: Send + Sync {
 /// `Shape` at all is that this struct grows a `material`/`area_light` field
 /// later without changing anything that calls `Primitive::intersect`.
 pub struct GeometricPrimitive {
-    pub shape: Box<dyn Shape>,
-    pub material: Box<dyn Material>,
+    pub shape: Shape,
+    pub material: Material,
 }
 
 impl GeometricPrimitive {
-    pub fn new(shape: Box<dyn Shape>, material: Box<dyn Material>) -> Self {
+    pub fn new(shape: Shape, material: Material) -> Self {
         Self { shape, material }
     }
 }
 
-impl Primitive for GeometricPrimitive {
+impl GeometricPrimitive {
     fn bounds(&self) -> Bounds3 {
         self.shape.bounds()
     }
@@ -81,7 +110,7 @@ impl Primitive for GeometricPrimitive {
         Some(PrimitiveIntersection {
             intr,
             t_hit,
-            material: self.material.as_ref(),
+            material: &self.material,
         })
     }
 
@@ -95,17 +124,15 @@ impl Primitive for GeometricPrimitive {
 /// Right now it's just a grouping of Primitives.
 #[derive(Default)]
 pub struct NaiveAggregate {
-    pub primitives: Vec<Box<dyn Primitive>>,
+    pub primitives: Vec<Primitive>,
 }
 
 impl NaiveAggregate {
-    pub fn new(primitives: Vec<Box<dyn Primitive>>) -> Self {
+    pub fn new(primitives: Vec<Primitive>) -> Self {
         Self { primitives }
     }
-}
 
-impl Primitive for NaiveAggregate {
-    fn bounds(&self) -> Bounds3 {
+    pub fn bounds(&self) -> Bounds3 {
         self.primitives
             .iter()
             .map(|p| p.bounds())
@@ -113,14 +140,14 @@ impl Primitive for NaiveAggregate {
             .unwrap_or(Bounds3::EMPTY)
     }
 
-    fn intersect(&self, ray: &Ray, t_max: f32) -> Option<PrimitiveIntersection<'_>> {
+    pub fn intersect(&self, ray: &Ray, t_max: f32) -> Option<PrimitiveIntersection<'_>> {
         self.primitives.iter().fold(None, |closest, p| {
             let current_t_max = closest.as_ref().map_or(t_max, |c| c.t_hit);
             p.intersect(ray, current_t_max).or(closest)
         })
     }
 
-    fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool {
+    pub fn intersect_p(&self, ray: &Ray, t_max: f32) -> bool {
         self.primitives.iter().any(|p| p.intersect_p(ray, t_max))
     }
 }
@@ -131,22 +158,22 @@ mod tests {
     use crate::geometry::{Point3, Transform, Vector3};
     use crate::material::DiffuseMaterial;
     use crate::shapes::Sphere;
-    use crate::spectrum::ConstantSpectrum;
+    use crate::spectrum::{ConstantSpectrum, Spectrum};
 
-    fn white_material() -> Box<dyn Material> {
-        Box::new(DiffuseMaterial::new(Box::new(ConstantSpectrum::new(0.8))))
+    fn white_material() -> Material {
+        Material::Diffuse(DiffuseMaterial::new(Spectrum::Constant(ConstantSpectrum::new(0.8))))
     }
 
-    fn sphere_at(x: f32, radius: f32) -> Box<dyn Primitive> {
-        Box::new(GeometricPrimitive::new(
-            Box::new(Sphere::new(radius, Transform::translate(Vector3::new(x, 0.0, 0.0)))),
+    fn sphere_at(x: f32, radius: f32) -> Primitive {
+        Primitive::Geometric(GeometricPrimitive::new(
+            Shape::Sphere(Sphere::new(radius, Transform::translate(Vector3::new(x, 0.0, 0.0)))),
             white_material(),
         ))
     }
 
-    fn sphere_off_axis(radius: f32) -> Box<dyn Primitive> {
-        Box::new(GeometricPrimitive::new(
-            Box::new(Sphere::new(
+    fn sphere_off_axis(radius: f32) -> Primitive {
+        Primitive::Geometric(GeometricPrimitive::new(
+            Shape::Sphere(Sphere::new(
                 radius,
                 Transform::translate(Vector3::new(0.0, 1000.0, 0.0)),
             )),
